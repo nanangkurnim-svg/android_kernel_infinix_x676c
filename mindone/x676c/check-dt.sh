@@ -17,5 +17,7 @@ python3 mindone/tests/thermal-dt-check.py "$tmp/mindone.dts.bin" "$tmp/mindone-o
 dt="$tmp/x676c.merged"
 test "$(fdtget "$dt" /soc/extcon_usb charger)" = "$(fdtget "$dt" /soc/i2c@11017000/charger@53 phandle)"
 test "$(fdtget "$dt" /soc/i2c@11017000/hl7138_master@55 status)" = disabled
-test "$(fdtget "$dt" /soc/dsi@14013000/panel@0 status)" = disabled
+test "$(fdtget "$dt" /soc/dsi@14013000 status)" = okay
+test "$(fdtget "$dt" /soc/dsi@14013000/panel@0/panel-timing clock-frequency)" = 167670000
+test "$(fdtget "$dt" /soc/dsi@14013000/panel@0 status)" = okay
 echo "X676C board checks passed"

@@ -8,6 +8,7 @@
 #include <drm/drm_mipi_dsi.h>
 #include <drm/drm_modes.h>
 #include <drm/drm_panel.h>
+#include <mtk_panel_ext.h>
 
 struct ili7835 {
 	struct drm_panel panel;
@@ -19,7 +20,7 @@ struct ili7835 {
 };
 
 /* Records: opcode, delay in ms, payload length, payload.
- * 0 = DCS packet, 1 = reset level, 2 = bias level.
+ * 0 = DCS packet, 1 = reset level, 2 = bias level, 3 = generic packet.
  * Validate both sequences before taking control of either GPIO.
  */
 static int ili7835_sequence(struct ili7835 *ctx, const u8 *p, int len, bool run)
@@ -33,12 +34,15 @@ static int ili7835_sequence(struct ili7835 *ctx, const u8 *p, int len, bool run)
 		if (len < 3)
 			return -EINVAL;
 		n = p[2];
-		if (!n || n > len - 3 || p[0] > 2 ||
-		    (p[0] && (n != 1 || p[3] > 1)))
+		if (!n || n > len - 3 || p[0] > 3 ||
+		    ((p[0] == 1 || p[0] == 2) && (n != 1 || p[3] > 1)))
 			return -EINVAL;
 		if (run) {
-			if (!p[0]) {
-				ret = mipi_dsi_dcs_write_buffer(ctx->dsi, p + 3, n);
+			if (p[0] == 0 || p[0] == 3) {
+				if (p[0] == 3)
+					ret = mipi_dsi_generic_write(ctx->dsi, p + 3, n);
+				else
+					ret = mipi_dsi_dcs_write_buffer(ctx->dsi, p + 3, n);
 				if (ret < 0)
 					return ret;
 			} else {
@@ -48,12 +52,22 @@ static int ili7835_sequence(struct ili7835 *ctx, const u8 *p, int len, bool run)
 					return ret;
 			}
 			if (p[1])
-				msleep(p[1]);
+				fsleep(p[1] * 1000);
 		}
 		len -= 3 + n;
 		p += 3 + n;
 	}
 	return 0;
+}
+
+static int ili7835_power_off(struct ili7835 *ctx)
+{
+	int ret = ili7835_sequence(ctx, ctx->off, ctx->off_len, true);
+
+	/* A failed transfer must not leave the bias rail enabled. */
+	if (ret)
+		gpiod_direction_output(ctx->bias, 0);
+	return ret;
 }
 
 static int ili7835_prepare(struct drm_panel *panel)
@@ -62,7 +76,7 @@ static int ili7835_prepare(struct drm_panel *panel)
 	int ret = ili7835_sequence(ctx, ctx->on, ctx->on_len, true);
 
 	if (ret)
-		ili7835_sequence(ctx, ctx->off, ctx->off_len, true);
+		ili7835_power_off(ctx);
 	return ret;
 }
 
@@ -70,7 +84,7 @@ static int ili7835_unprepare(struct drm_panel *panel)
 {
 	struct ili7835 *ctx = container_of(panel, struct ili7835, panel);
 
-	return ili7835_sequence(ctx, ctx->off, ctx->off_len, true);
+	return ili7835_power_off(ctx);
 }
 
 static int ili7835_modes(struct drm_panel *panel, struct drm_connector *connector)
@@ -92,6 +106,41 @@ static const struct drm_panel_funcs ili7835_funcs = {
 	.unprepare = ili7835_unprepare,
 	.get_modes = ili7835_modes,
 };
+
+static int ili7835_brightness(void *dsi, dcs_write_gce cb, void *handle,
+			      unsigned int level)
+{
+	u8 cmd[3] = { 0x51 };
+
+	if (!cb)
+		return -EINVAL;
+	level = min(level, 1023U);
+	cmd[1] = level >> 8;
+	cmd[2] = level;
+	cb(dsi, handle, cmd, sizeof(cmd));
+	return 0;
+}
+
+static struct mtk_panel_funcs ili7835_ext_funcs = {
+	.set_backlight_cmdq = ili7835_brightness,
+};
+
+static struct mtk_panel_params ili7835_params = {
+	.pll_clk = 560,
+	.data_rate = 1120,
+	.physical_width_um = 69556,
+	.physical_height_um = 154568,
+};
+
+static void ili7835_remove_ext(struct drm_panel *panel)
+{
+	struct mtk_panel_ctx *ext = find_panel_ctx(panel);
+
+	if (ext) {
+		mtk_panel_detach(ext);
+		mtk_panel_remove(ext);
+	}
+}
 
 static int ili7835_probe(struct mipi_dsi_device *dsi)
 {
@@ -126,12 +175,19 @@ static int ili7835_probe(struct mipi_dsi_device *dsi)
 		return PTR_ERR(ctx->bias);
 	dsi->lanes = lanes;
 	dsi->format = MIPI_DSI_FMT_RGB888;
-	dsi->mode_flags = MIPI_DSI_MODE_LPM;
+	/* Stock bit 9 enabled EOT. In 6.18 EOT is enabled by default. */
+	dsi->mode_flags = MIPI_DSI_MODE_LPM | MIPI_DSI_CLOCK_NON_CONTINUOUS;
 	mipi_dsi_set_drvdata(dsi, ctx);
+	ret = mtk_panel_ext_create(dev, &ili7835_params, &ili7835_ext_funcs,
+				   &ctx->panel);
+	if (ret)
+		return ret;
 	drm_panel_add(&ctx->panel);
 	ret = mipi_dsi_attach(dsi);
-	if (ret)
+	if (ret) {
 		drm_panel_remove(&ctx->panel);
+		ili7835_remove_ext(&ctx->panel);
+	}
 	return ret;
 }
 
@@ -143,6 +199,7 @@ static void ili7835_remove(struct mipi_dsi_device *dsi)
 	drm_panel_unprepare(&ctx->panel);
 	mipi_dsi_detach(dsi);
 	drm_panel_remove(&ctx->panel);
+	ili7835_remove_ext(&ctx->panel);
 }
 
 static const struct of_device_id ili7835_match[] = {

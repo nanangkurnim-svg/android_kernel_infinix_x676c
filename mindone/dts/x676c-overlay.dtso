@@ -2,18 +2,81 @@
 /dts-v1/;
 /plugin/;
 
-/* Stock fragment 17 has no init commands or porch/clock data. */
+/* Stock X676C ramdisk, ILI7835 EDO command mode. */
 &dsi0 {
 	#address-cells = <1>;
 	#size-cells = <0>;
-	status = "disabled";
+	status = "okay";
 
 	panel@0 {
 		compatible = "ili7835,fhdp,dsi,cmd,edo,edo,x676b";
 		reg = <0>;
 		reset-gpios = <&pio 85 0>;
 		bias-gpios = <&pio 64 0>;
-		status = "disabled";
+		status = "okay";
+
+		dsi-lanes = <4>;
+		width-mm = <69>;
+		height-mm = <154>;
+		infinix,on-sequence = [
+			01 05 01 00
+			02 0a 01 01
+			01 0a 01 01
+			01 04 01 00
+			01 0f 01 01
+			03 00 04 ff 78 35 06
+			00 00 02 45 4c
+			03 00 02 c7 00
+			03 00 04 ff 78 35 02
+			00 00 02 46 19
+			00 00 02 47 1f
+			00 00 02 48 2b
+			00 00 02 51 20
+			03 00 02 b4 00
+			00 00 02 02 f8
+			00 00 02 05 85
+			03 00 04 ff 78 35 09
+			00 00 02 91 51
+			03 00 04 ff 78 35 05
+			00 00 02 4d 50
+			03 00 04 ff 78 35 02
+			00 00 02 0a 22
+			03 00 04 ff 78 35 01
+			00 00 02 0b 20
+			00 00 02 42 41
+			00 00 02 4b 41
+			00 00 02 54 43
+			00 00 02 5d 43
+			03 00 02 cb 20
+			03 00 02 d0 20
+			03 00 04 ff 78 35 00
+			00 00 02 53 2c
+			00 00 02 35 00
+			00 00 03 51 00 00
+			00 78 01 11
+			03 00 04 ff 78 35 00
+			00 14 01 29
+		];
+		infinix,off-sequence = [
+			03 00 04 ff 78 35 00
+			00 0a 01 28
+			00 78 01 10
+			03 00 04 ff 78 35 06
+			03 32 02 c5 55
+			02 00 01 00
+		];
+
+		panel-timing {
+			clock-frequency = <167670000>;
+			hactive = <1080>;
+			hfront-porch = <40>;
+			hsync-len = <10>;
+			hback-porch = <20>;
+			vactive = <2400>;
+			vfront-porch = <20>;
+			vsync-len = <2>;
+			vback-porch = <8>;
+		};
 
 		port {
 			panel_in: endpoint {

@@ -3745,6 +3745,12 @@ ddk_submodule(
     deps = [":mindone_headers"],
 )
 
+ddk_headers(
+    name = "panel_ext_headers",
+    hdrs = glob(["mtk_panel_ext/**/*.h"]),
+    includes = ["mtk_panel_ext"],
+)
+
 ddk_submodule(
     name = "mtk_panel_ext",
     srcs = [

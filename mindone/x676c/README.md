@@ -18,12 +18,9 @@ drivers. Only modules.load is the proposed load order. Run
   codecs still require board validation. Confirm reserved memory and bootloader
   fixups against the stock boot chain before attempting a boot.
 * Stock overlay fragment 17 gives the EDO X676B compatible, reset GPIO 85
-  and bias GPIO 64. Neither stock tree supplies the DCS table or panel timing.
-  The command-mode driver requires panel-timing, width-mm, height-mm, dsi-lanes
-  and validated infinix,on-sequence and infinix,off-sequence records described
-  in the driver. Recover them from the matching stock panel module. Verify
-  RGB888, link rate, DSC, TE, backlight and MTK panel extension requirements
-  before enabling DSI and adding panel-ili7835.ko to modules.load.
+  and bias GPIO 64. The X676C ramdisk panel module supplies the sequences,
+  60 Hz mode and link settings. Verify TE, brightness and power cycling on
+  hardware. AOD and vendor ESD recovery are not implemented.
 * RT9471 uses the upstream power_supply binding on I2C5, GPIO 4. Confirm
   charger limits, battery profile, Type-C controller and USB role handling.
   No donor RT1715, ETA6965 charging policy or HL7138 pump is enabled.

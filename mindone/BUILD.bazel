@@ -155,6 +155,10 @@ ddk_module(
     name = "panel_ili7835",
     srcs = ["x676c/panel-ili7835.c"],
     out = "panel-ili7835.ko",
+    deps = [
+        "//common/mindone/modules:mindone_batch_l0_5",
+        "//common/mindone/modules:panel_ext_headers",
+    ],
     kernel_build = ":x676c",
 )
 
