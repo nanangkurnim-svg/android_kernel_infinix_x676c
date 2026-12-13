@@ -4,7 +4,7 @@
 &soc {
 	extcon_usb: extcon_usb {
 		compatible = "mediatek,extcon-usb";
-		charger = <&board_charger>;
+		charger = <&eta6965_chg>;
 		mediatek,bypss-typec-sink = <1>;
 		mediatek,u2;
 		usb-role-switch;

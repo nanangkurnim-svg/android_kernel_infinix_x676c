@@ -580,7 +580,7 @@
 				io-channel-names = "pmic_battery_temp", "pmic_battery_voltage", "pmic_bif_voltage", "pmic_ptim_voltage", "pmic_ptim_r", "pmic_ptim_sample";
 				nvmem-cells = <&fg_init &fg_soc>;
 				nvmem-cell-names = "initialization", "state-of-charge";
-				charger = <&board_charger>;
+				charger = <&eta6965_chg>;
 				DIFFERENCE_FULLOCV_ITH = <0xc8>;
 				SHUTDOWN_1_TIME = <0x05>;
 				KEEP_100_PERCENT = <0x01>;
@@ -653,7 +653,7 @@
 				io-channels = <&pmic_auxadc 2>;
 				io-channel-names = "pmic_vbus";
 				bootmode = <&chosen>;
-				bc12 = <&board_charger>;
+				bc12 = <&eta6965_chg>;
 				vcdt_int_active;
 			};
 
