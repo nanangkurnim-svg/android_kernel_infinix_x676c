@@ -1,0 +1,198 @@
+name: Build X676C 6.18.32
+on:
+  workflow_dispatch:
+  push:
+    branches: [x676c-android17-6.18]
+
+permissions:
+  contents: read
+
+jobs:
+  kleaf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          persist-credentials: false
+      - name: Read pinned GKI base metadata
+        id: gki
+        run: |
+          python3 -B - src/mindone/gki-base.json >> "$GITHUB_OUTPUT" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          pin = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          print(f"ack_tag={pin['ack_tag']}")
+          print(f"ack_commit={pin['ack_commit']}")
+          print(f"build_id={pin['gki_build_id']}")
+          print(f"target={pin['gki_target']}")
+          PY
+
+      - name: Free runner disk space
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          df -h /
+
+      - name: Install workspace tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -yq device-tree-compiler kmod zstd
+          sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo chmod 755 /usr/local/bin/repo
+          repo version || true
+          git config --global user.name kernel-ci
+          git config --global user.email kernel-ci@users.noreply.github.com
+          git config --global color.ui false
+
+      - name: Fetch pinned GKI and verify ACK revision
+        run: |
+          set -euo pipefail
+          GKI_DIR="$RUNNER_TEMP/gki-prebuilt"
+          mkdir -p "$GKI_DIR"
+          python3 -B src/mindone/modules/tools/scripts/fetch-gki-prebuilt.py \
+              --gki-base src/mindone/gki-base.json \
+              --dest "$GKI_DIR"
+          python3 -B - "$GKI_DIR/manifest.xml" "${{ steps.gki.outputs.ack_commit }}" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse(sys.argv[1]).getroot()
+          rev = next(p.get("revision") for p in root.iter("project") if p.get("name") == "kernel/common")
+          if rev != sys.argv[2]:
+              raise SystemExit(f"manifest kernel/common revision {rev} != gki-base.json ack_commit {sys.argv[2]}")
+          print(f"Verified GKI manifest kernel/common == {rev}")
+          PY
+
+
+      - name: Sync pinned Kleaf workspace
+        run: |
+          set -euo pipefail
+          GKI_DIR="$RUNNER_TEMP/gki-prebuilt"
+          mkdir ws && cd ws
+            repo init --standalone-manifest -u "file://$GKI_DIR/manifest.xml" --depth=1 --no-tags
+            mkdir -p .repo/local_manifests
+            cat > .repo/local_manifests/prune-non-ddk.xml <<'XML'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <manifest>
+            <remove-project name="kernel/common" />
+            <remove-project name="kernel/common-modules/wonder" />
+            <remove-project name="kernel/common-modules/trusty" />
+            <remove-project name="platform/external/virtio-media" />
+            <remove-project name="kernel/common-modules/virtual-device" />
+            <remove-project name="kernel/devices/google/raviole" />
+            <remove-project name="platform/prebuilts/jdk/jdk11" />
+            <remove-project name="platform/external/ltp" />
+            <remove-project name="platform/bootable/libbootloader" />
+            <remove-project name="platform/external/arm-trusted-firmware" />
+            <remove-project name="platform/external/boringssl" />
+            <remove-project name="platform/external/compiler-rt" />
+            <remove-project name="platform/system/libufdt" />
+            <remove-project name="platform/external/open-dice" />
+            <remove-project name="platform/external/elfutils" />
+            <remove-project name="platform/external/googletest" />
+            <remove-project name="platform/external/mtools" />
+            <remove-project name="platform/prebuilts/fuchsia_sdk" />
+            <remove-project name="device/google/cuttlefish_vmm" />
+            <remove-project name="platform/prebuilts/gcc/linux-x86/aarch64/aarch64-linux-android-4.9" />
+            <remove-project name="platform/prebuilts/gcc/linux-x86/x86/x86_64-linux-android-4.9" />
+            <remove-project name="platform/external/u-boot" />
+          </manifest>
+          XML
+            repo sync -c -j8 --no-tags
+          mv "$GITHUB_WORKSPACE/src" common
+          printf 'common --host_platform=@platforms//host\n' > user.bazelrc
+          git -C common log --oneline -1
+          df -h /
+
+      - name: Configure Kleaf prebuilt GKI extension and x86_64 fixes
+        run: |
+          python3 -B - "$PWD/ws/build/kernel" "$RUNNER_TEMP/gki-prebuilt" <<'PY'
+          import sys
+          from pathlib import Path
+
+          bk = Path(sys.argv[1])
+          gki_dir = sys.argv[2]
+
+          vk = bk / "abi/verify_ksymtab.py"
+          text = vk.read_text(encoding="utf-8")
+          old = 'if export_type.startswith("EXPORT_SYMBOL") and object in args.objects:'
+          new = 'if export_type.startswith("EXPORT_SYMBOL") and (object in args.objects or os.path.basename(object) in args.objects):'
+          if old not in text:
+              raise SystemExit("verify_ksymtab.py pattern not found")
+          vk.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+          zlib_build = bk / "kleaf/bzlmod/fake_modules/zlib/BUILD.bazel"
+          zlib_build.write_text(
+              'alias(\n'
+              '    name = "zlib",\n'
+              '    actual = "@@+_repo_rules+zlib//:zlib",\n'
+              '    visibility = ["//visibility:public"],\n'
+              ')\n',
+              encoding="utf-8",
+          )
+
+          mod_bazel = bk / "kleaf/bzlmod/bazel.MODULE.bazel"
+          mtext = mod_bazel.read_text(encoding="utf-8")
+          anchor = 'register_toolchains(\n    "@kleaf_clang_toolchain//:all",'
+          if anchor not in mtext:
+              raise SystemExit("bazel.MODULE.bazel anchor not found")
+          snippet = (
+              'kernel_prebuilt_ext = use_extension(\n'
+              '    "//build/kernel/kleaf:kernel_prebuilt_ext.bzl",\n'
+              '    "kernel_prebuilt_ext",\n'
+              ')\n'
+              'kernel_prebuilt_ext.declare_kernel_prebuilts(\n'
+              '    name = "gki_prebuilts",\n'
+              f'    local_artifact_path = "{gki_dir}",\n'
+              '    target = "kernel_aarch64",\n'
+              ')\n'
+              'use_repo(kernel_prebuilt_ext, "gki_prebuilts")\n\n'
+          )
+          mod_bazel.write_text(mtext.replace(anchor, snippet + anchor, 1), encoding="utf-8")
+          print("Configured Kleaf build/kernel for prebuilt GKI")
+          PY
+
+      - name: Build device DTB, DTBO, and vendor modules
+        run: |
+          set -euo pipefail
+          cd ws
+          tools/bazel build \
+            --config=stamp \
+            --define=mt6789_board=x676c \
+            //common/mindone:x676c \
+            //common/mindone:x676c_modules_install \
+            //common/mindone:x676c_dtbo \
+            //common/mindone:x676c_modules_load
+
+      - name: Validate and collect board artifacts
+        run: |
+          set -euo pipefail
+          cd ws
+          out=bazel-bin/common/mindone
+          mkdir -p dist/modules
+          cp -L "$RUNNER_TEMP/gki-prebuilt/Image.gz" "$out/x676c/x676c.dtb" \
+            "$out/x676c/x676c-overlay.dtbo" "$out/x676c_dtbo/dtbo.img" \
+            common/mindone/x676c/modules.load dist/
+          fdtoverlay -i dist/x676c.dtb -o "$RUNNER_TEMP/merged.dtb" dist/x676c-overlay.dtbo
+          staging="$out/x676c_modules_install/staging/lib/modules"
+          find -L "$staging" -type f -name '*.ko' -exec cp -L -t dist/modules {} +
+          test -s dist/modules/panel-ili7835.ko
+          test -s dist/modules/rt9471.ko
+          for ko in rfkill zram zsmalloc; do
+            cp -L "$RUNNER_TEMP/gki-prebuilt/system_dlkm/flatten/lib/modules/$ko.ko" dist/modules/
+          done
+          while read -r ko; do
+            test -s "dist/modules/$ko" || { echo "Missing $ko"; exit 1; }
+          done < dist/modules.load
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: x676c-6.18.32
+          path: ws/dist/
+          if-no-files-found: error

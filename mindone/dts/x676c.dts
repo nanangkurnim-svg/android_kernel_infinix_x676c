@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/dts-v1/;
+#include "mt6789.dtsi"
+#include "mt6789-board-common.dtsi"
+
+/ {
+	model = "Infinix Note 12 2023 (X676C)";
+	compatible = "infinix,x676c", "mediatek,MT6789";
+
+	flashlights_ocp81375 {
+		compatible = "mediatek,flashlights_ocp81375";
+		status = "disabled";
+	};
+};
+
+&chosen {
+	/delete-property/ atag,videolfb-fb_base_l;
+	/delete-property/ atag,videolfb-fb_base_h;
+	/delete-property/ atag,videolfb-islcmfound;
+	/delete-property/ atag,videolfb-islcm_inited;
+	/delete-property/ atag,videolfb-vramSize;
+	/delete-property/ kaslr-seed;
+	atag,videolfb-lcmname = "ili7835_fhdp_dsi_cmd_edo_edo_x676b";
+};
+
+&i2c5 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+
+	board_charger: rt9471: charger@53 {
+		compatible = "richtek,rt9471";
+		reg = <0x53>;
+		interrupts-extended = <&pio 4 IRQ_TYPE_EDGE_FALLING>;
+		status = "okay";
+	};
+
+	hl7138_master@55 {
+		compatible = "richtek,hl7138";
+		reg = <0x55>;
+		hl7138,intr-gpios = <&pio 8 0>;
+		status = "disabled";
+	};
+};
+
+&extcon_usb {
+	charger = <&rt9471>;
+};
+
+/* No verified Type-C controller for the donor's second endpoint. */
+&usb_typec_glue {
+	/delete-property/ remote-endpoint;
+};

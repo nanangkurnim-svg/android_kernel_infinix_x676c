@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-2.0
+/dts-v1/;
+/plugin/;
+
+/* Stock fragment 17 has no init commands or porch/clock data. */
+&dsi0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "disabled";
+
+	panel@0 {
+		compatible = "ili7835,fhdp,dsi,cmd,edo,edo,x676b";
+		reg = <0>;
+		reset-gpios = <&pio 85 0>;
+		bias-gpios = <&pio 64 0>;
+		status = "disabled";
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&dsi_out>;
+			};
+		};
+	};
+
+	ports {
+		port {
+			dsi_out: endpoint {
+				remote-endpoint = <&panel_in>;
+			};
+		};
+	};
+};
+
+&i2c0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	cap_touch@38 {
+		compatible = "mediatek,cap_touch";
+		reg = <0x38>;
+		vtouch-supply = <&mt6358_vio28_reg>;
+		interrupt-parent = <&pio>;
+		interrupts = <9 2>;
+		focaltech,reset-gpio = <&pio 152 0>;
+		focaltech,power-gpio = <&pio 62 0>;
+		focaltech,irq-gpio = <&pio 9 0>;
+		focaltech,max-touch-number = <5>;
+		focaltech,display-coords = <0 0 1079 2399>;
+		status = "disabled";
+	};
+};
+
+&i2c3 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	nfc@28 {
+		compatible = "nxp,pn544";
+		reg = <0x28>;
+		nxp,pn544-irq = <&pio 1 0>;
+		nxp,pn544-ven = <&pio 103 0>;
+		nxp,pn544-fw-dwnld = <&pio 10 0>;
+		status = "disabled";
+	};
+};
+
+&i2c6 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	speaker-amp@5c {
+		compatible = "richtek,rt5512";
+		reg = <0x5c>;
+		#sound-dai-cells = <0>;
+		sound-name-prefix = "Left";
+		status = "disabled";
+	};
+
+	haptic@5a {
+		compatible = "awinic,haptic_nv";
+		reg = <0x5a>;
+		aw862xx_i2c_addr = <0x58>;
+		reset-gpio = <&pio 96 0>;
+		irq-gpio = <&pio 14 0>;
+		status = "disabled";
+	};
+};
+
+&spi0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	fingerprint@0 {
+		compatible = "tran_fp";
+		reg = <0>;
+		silead;
+		irq-gpio-std = <&pio 13 0>;
+		reset-gpio-std = <&pio 6 0>;
+		vmch-supply = <&mt6358_vio28_reg>;
+		status = "disabled";
+	};
+};
+
+&i2c9 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	strobe@63 {
+		compatible = "mediatek,strobe_main";
+		reg = <0x63>;
+		status = "disabled";
+	};
+};

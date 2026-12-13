@@ -3,6 +3,7 @@
 load(
     "//build/kernel/kleaf:kernel.bzl",
     "ddk_headers",
+    "ddk_module",
     "dtbo_image",
     "kernel_build",
     "kernel_compile_commands",
@@ -112,4 +113,66 @@ kernel_compile_commands(
         ":mindone",
         "//common/mindone/modules:mindone_modules",
     ],
+)
+
+# Build all shared DDK targets against the selected board's kernel.
+config_setting(
+    name = "for_x676c",
+    define_values = {"mt6789_board": "x676c"},
+)
+
+kernel_build(
+    name = "x676c",
+    srcs = ["//common:kernel_aarch64_sources"],
+    outs = [
+        "x676c.dtb",
+        "x676c-overlay.dtbo",
+    ],
+    arch = "arm64",
+    base_kernel = "@gki_prebuilts//kernel_aarch64",
+    ddk_module_headers = ["//common:all_headers_aarch64"],
+    defconfig = "//common:arch/arm64/configs/gki_defconfig",
+    dtstree = ":mindone_dts",
+    kconfig_ext = "Kconfig.ext",
+    kcflags = [
+        "-Wno-error=missing-prototypes",
+        "-Wno-error=missing-declarations",
+    ],
+    trim_nonlisted_kmi = False,
+    pre_defconfig_fragments = ["mindone.fragment", "x676c.fragment"],
+    make_goals = [
+        "modules",
+        "x676c.dtb",
+        "x676c-overlay.dtbo",
+    ],
+    makefile = "//common:Makefile",
+    module_outs = _MINDONE_IN_TREE_MODULES + ["rt9471.ko"],
+    collect_unstripped_modules = True,
+    strip_modules = True,
+)
+
+ddk_module(
+    name = "panel_ili7835",
+    srcs = ["x676c/panel-ili7835.c"],
+    out = "panel-ili7835.ko",
+    kernel_build = ":x676c",
+)
+
+kernel_modules_install(
+    name = "x676c_modules_install",
+    kernel_build = ":x676c",
+    kernel_modules = [
+        "//common/mindone/modules:mindone_modules",
+        ":panel_ili7835",
+    ],
+)
+
+dtbo_image(
+    name = "x676c_dtbo",
+    srcs = [":x676c/x676c-overlay.dtbo"],
+)
+
+filegroup(
+    name = "x676c_modules_load",
+    srcs = ["x676c/modules.load"],
 )
