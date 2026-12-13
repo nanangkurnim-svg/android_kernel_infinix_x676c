@@ -5898,7 +5898,6 @@ kernel_module_group(
         ":mindone_batch_l4_0",
         ":ged",
         ":mindone_batch_l1_2",
-        ":hynitron_touch",
         ":imgsensor_isp6s",
         ":mindone_batch_l0_5",
         ":mainaf",
@@ -5932,5 +5931,8 @@ kernel_module_group(
         ":wlan_drv_gen4m_6789",
         ":wmt_chrdev_wifi",
         ":wmt_drv",
-    ],
+    ] + select({
+        "//common/mindone:for_x676c": [],
+        "//conditions:default": [":hynitron_touch"],
+    }),
 )

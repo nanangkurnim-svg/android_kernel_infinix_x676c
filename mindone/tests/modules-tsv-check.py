@@ -39,8 +39,8 @@ def generate(tree):
         if name in targets or not directories:
             raise ValueError(f'{name}: duplicate target or no sources')
         targets[name] = (out, directories)
-    group = re.search(r'^kernel_module_group\(\n    name = "mindone_modules",\n    srcs = \[(.*?)\]', build, re.M | re.S)
-    raw_selected = set(re.findall(r'":([^"]+)"', group[1]))
+    group = re.search(r'^kernel_module_group\(\n    name = "mindone_modules",\n    srcs = \[(.*?)\] \+ select\(\{.*?"//conditions:default": \[(.*?)\]', build, re.M | re.S)
+    raw_selected = set(re.findall(r'":([^"]+)"', group[1] + group[2]))
     selected = set()
     for item in raw_selected:
         if item in umbrellas:
