@@ -183,3 +183,7 @@
 		status = "disabled";
 	};
 };
+
+&mt6358codec {
+	mediatek,mic-type = <1>; /* ACC */
+};

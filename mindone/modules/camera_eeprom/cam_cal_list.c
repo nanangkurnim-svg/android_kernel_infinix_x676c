@@ -10,6 +10,7 @@
 #include "kd_imgsensor.h"
 
 struct stCAM_CAL_LIST_STRUCT g_camCalList[] = {
+	{HI1631Q_SENSOR_ID, 0xA2, Common_read_region},
 	{IMX766_SENSOR_ID, 0xA0, Common_read_region},
 	/*Below is commom sensor */
 	{IMX519_SENSOR_ID, 0xA0, Common_read_region},

@@ -86,7 +86,7 @@ static unsigned char ocp81375_reg_enable;
 static int ocp81375_decouple_mode;
 static int use_count;
 
-/* Exact stock X676C current/torch/flash tables */
+/* V1816: LED1 is the two-level front light, LED2 is the rear light. */
 static const int ocp81375_current[OCP81375_LEVEL_NUM] = {
 	32,   97,   162,  227,  292,  357,  422,  487,  552,  617,
 	682,  747,  812,  877,  942,  1007, 1072, 1137, 1202, 1267,
@@ -199,14 +199,14 @@ static int ocp81375_write_reg(struct i2c_client *client, u8 reg, u8 val)
 
 static int ocp81375_is_torch(int channel, int level)
 {
-	if (channel == OCP81375_CHANNEL_CH2)
+	if (channel == OCP81375_CHANNEL_CH1)
 		return level < OCP81375_LEVEL_TORCH_SUB;
 	return level < OCP81375_LEVEL_TORCH;
 }
 
 static int ocp81375_verify_level(int channel, int level)
 {
-	int max_lvl = (channel == OCP81375_CHANNEL_CH2) ?
+	int max_lvl = (channel == OCP81375_CHANNEL_CH1) ?
 		      OCP81375_LEVEL_NUM_SUB : OCP81375_LEVEL_NUM;
 
 	if (level < 0)
@@ -229,21 +229,21 @@ static int ocp81375_set_level(int channel, int level)
 		if (ocp81375_is_torch(channel, level))
 			ret = ocp81375_write_reg(ocp81375_i2c_client,
 						 OCP81375_REG_TORCH_LEVEL_LED1,
-						 ocp81375_torch_level[level]);
+						 ocp81375_torch_level_sub[level]);
 		else
 			ret = ocp81375_write_reg(ocp81375_i2c_client,
 						 OCP81375_REG_FLASH_LEVEL_LED1,
-						 ocp81375_flash_level[level]);
+						 ocp81375_flash_level_sub[level]);
 	} else if (channel == OCP81375_CHANNEL_CH2) {
 		ocp81375_level_ch2 = level;
 		if (ocp81375_is_torch(channel, level))
 			ret = ocp81375_write_reg(ocp81375_i2c_client,
 						 OCP81375_REG_TORCH_LEVEL_LED2,
-						 ocp81375_torch_level_sub[level]);
+						 ocp81375_torch_level[level]);
 		else
 			ret = ocp81375_write_reg(ocp81375_i2c_client,
 						 OCP81375_REG_FLASH_LEVEL_LED2,
-						 ocp81375_flash_level_sub[level]);
+						 ocp81375_flash_level[level]);
 	} else {
 		pr_err("Error channel (%d)\n", channel);
 		return -EINVAL;
@@ -388,19 +388,19 @@ static int ocp81375_ioctl(unsigned int cmd, unsigned long arg)
 		break;
 
 	case FLASH_IOC_GET_DUTY_NUMBER:
-		fl_arg->arg = (channel == OCP81375_CHANNEL_CH2) ?
+		fl_arg->arg = (channel == OCP81375_CHANNEL_CH1) ?
 			      OCP81375_LEVEL_NUM_SUB : OCP81375_LEVEL_NUM;
 		break;
 
 	case FLASH_IOC_GET_MAX_TORCH_DUTY:
-		fl_arg->arg = (channel == OCP81375_CHANNEL_CH2) ?
+		fl_arg->arg = (channel == OCP81375_CHANNEL_CH1) ?
 			      (OCP81375_LEVEL_TORCH_SUB - 1) :
 			      (OCP81375_LEVEL_TORCH - 1);
 		break;
 
 	case FLASH_IOC_GET_DUTY_CURRENT:
 		fl_arg->arg = ocp81375_verify_level(channel, fl_arg->arg);
-		fl_arg->arg = (channel == OCP81375_CHANNEL_CH2) ?
+		fl_arg->arg = (channel == OCP81375_CHANNEL_CH1) ?
 			      ocp81375_current_sub[fl_arg->arg] :
 			      ocp81375_current[fl_arg->arg];
 		break;
@@ -548,7 +548,7 @@ static int ocp81375_parse_dt(struct device *dev,
 
 	pdata->channel_num = of_get_child_count(np);
 	if (!pdata->channel_num) {
-		/* Default dual-channel mapping matching stock X676C DTBO */
+		/* Default dual-channel mapping matching the V1816 flashlight_id table */
 		pdata->channel_num = OCP81375_CHANNEL_NUM;
 		pdata->dev_id = devm_kzalloc(dev,
 			pdata->channel_num * sizeof(*pdata->dev_id), GFP_KERNEL);
@@ -558,14 +558,14 @@ static int ocp81375_parse_dt(struct device *dev,
 		pdata->dev_id[0].type = 0;
 		pdata->dev_id[0].ct = 0;
 		pdata->dev_id[0].part = 0;
-		pdata->dev_id[0].channel = OCP81375_CHANNEL_CH1;
+		pdata->dev_id[0].channel = OCP81375_CHANNEL_CH2;
 		pdata->dev_id[0].decouple = decouple;
 		strscpy(pdata->dev_id[0].name, OCP81375_NAME, FLASHLIGHT_NAME_SIZE);
 
 		pdata->dev_id[1].type = 1;
 		pdata->dev_id[1].ct = 0;
 		pdata->dev_id[1].part = 0;
-		pdata->dev_id[1].channel = OCP81375_CHANNEL_CH2;
+		pdata->dev_id[1].channel = OCP81375_CHANNEL_CH1;
 		pdata->dev_id[1].decouple = decouple;
 		strscpy(pdata->dev_id[1].name, OCP81375_NAME, FLASHLIGHT_NAME_SIZE);
 		return 0;

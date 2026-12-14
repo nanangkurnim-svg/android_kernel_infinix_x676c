@@ -82,6 +82,9 @@ static int EEPROM_set_i2c_bus(unsigned int deviceID,
 
 	idx = IMGSENSOR_SENSOR_IDX_MAP(deviceID);
 	i2c_idx = get_i2c_dev_sel(idx);
+	/* X676C has a dedicated sub EEPROM client on the main adapter. */
+	if (idx == IMGSENSOR_SENSOR_IDX_SUB && g_pstI2Cclients[I2C_DEV_IDX_2])
+		i2c_idx = I2C_DEV_IDX_2;
 
 	if (idx == IMGSENSOR_SENSOR_IDX_NONE)
 		return -EFAULT;
@@ -234,8 +237,9 @@ static int EEPROM_HW_i2c_probe2(struct i2c_client *client)
 	g_pstI2Cclients[I2C_DEV_IDX_2]->ext_flag &= ~I2C_POLLING_FLAG;
 #endif
 
-	/* Default EEPROM Slave Address sub = 0xa8 */
-	g_pstI2Cclients[I2C_DEV_IDX_2]->addr = 0x54;
+	/* Keep the address supplied by DT (0x51 on X676C). */
+	if (!client->dev.of_node)
+		client->addr = 0x54;
 	spin_unlock(&g_spinLock);
 
 	return 0;
@@ -263,8 +267,8 @@ static int EEPROM_HW_i2c_probe3(struct i2c_client *client)
 	g_pstI2Cclients[I2C_DEV_IDX_3]->ext_flag &= ~I2C_POLLING_FLAG;
 #endif
 
-	/* Default EEPROM Slave Address Main2 = 0xa4 */
-	g_pstI2Cclients[I2C_DEV_IDX_3]->addr = 0x52;
+	if (!client->dev.of_node)
+		client->addr = 0x52;
 	spin_unlock(&g_spinLock);
 
 	return 0;
