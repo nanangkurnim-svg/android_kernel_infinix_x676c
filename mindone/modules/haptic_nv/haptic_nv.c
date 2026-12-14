@@ -3606,8 +3606,10 @@ static int aw_i2c_probe(struct i2c_client *i2c)
 		ret = devm_gpio_request_one(&i2c->dev, aw_haptic->irq_gpio,
 					    GPIOF_IN, "awinic_int");
 		if (ret) {
-			aw_err("int request failed");
-			goto err_irq_gpio_request;
+			aw_err("int request failed (%d), continuing without IRQ", ret);
+			aw_haptic->irq_gpio = -1;
+			aw_haptic->is_used_irq_pin = false;
+			aw_haptic->flags |= AW_FLAG_SKIP_INTERRUPTS;
 		}
 	}
 
@@ -3646,8 +3648,8 @@ static int aw_i2c_probe(struct i2c_client *i2c)
 
 	ret = irq_config(&i2c->dev, aw_haptic);
 	if (ret != 0) {
-		aw_err("irq_config failed ret=%d", ret);
-		goto err_irq_config;
+		aw_err("irq_config failed ret=%d, continuing without IRQ", ret);
+		aw_haptic->flags |= AW_FLAG_SKIP_INTERRUPTS;
 	}
 
 #ifdef AW_TIKTAP
@@ -3830,6 +3832,7 @@ static const struct of_device_id aw_dt_match[] = {
 #endif
 	{},
 };
+MODULE_DEVICE_TABLE(of, aw_dt_match);
 
 static struct i2c_driver aw_i2c_driver = {
 	.driver = {

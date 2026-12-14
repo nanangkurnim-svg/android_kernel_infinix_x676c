@@ -18,10 +18,23 @@ struct GPIO_PINCTRL gpio_pinctrl_list_cam[
 	{"ldo_vcama_0"},
 	{"ldo_vcama1_1"},
 	{"ldo_vcama1_0"},
+#ifdef X676C_CAM
+	{"ldo_vcamaf_1"},
+	{"ldo_vcamaf_0"},
+	{"ldo_vcamd_1"},
+	{"ldo_vcamd_0"},
+	{"ldo_vs2pmu_1"},
+	{"ldo_vs2pmu_0"},
+	{"ldo_exta2_1"},
+	{"ldo_exta2_0"},
+	{"ldo_extd2_1"},
+	{"ldo_extd2_0"},
+#else
 	{"ldo_vcamafvdd_1"},
 	{"ldo_vcamafvdd_0"},
 	{"ldo_vcamd_1"},
 	{"ldo_vcamd_0"},
+#endif
 	{"ldo_vcamio_1"},
 	{"ldo_vcamio_0"},
 };

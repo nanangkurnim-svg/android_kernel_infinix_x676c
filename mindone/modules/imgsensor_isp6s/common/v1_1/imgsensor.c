@@ -45,6 +45,9 @@
 #include "imgsensor_oc.h"
 #endif
 #include "imgsensor.h"
+#ifdef X676C_CAM
+#include "camera_hw/ext_ldo/ext_ldo.h"
+#endif
 #include "platform_common.h"
 
 #ifdef SENINF_N3D_SUPPORT
@@ -2532,6 +2535,9 @@ static int __init imgsensor_init(void)
 	}
 	if (seninf_init() < 0)
 		return -ENODEV;
+#ifdef X676C_CAM
+	ext_ldo_init();
+#endif
 
 #ifdef SENINF_N3D_SUPPORT
 	if (n3d_init() < 0)
@@ -2549,6 +2555,9 @@ static void __exit imgsensor_exit(void)
 	n3d_exit();
 #endif
 
+#ifdef X676C_CAM
+	ext_ldo_exit();
+#endif
 	seninf_exit();
 }
 #ifdef NEED_LATE_INITCALL

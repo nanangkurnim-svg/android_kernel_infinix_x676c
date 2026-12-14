@@ -11,6 +11,56 @@
 
 /* Legacy design */
 struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
+#ifdef X676C_CAM
+#if defined(S5KJN1_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_S5KJN1_MIPI_RAW,
+		{
+			{VS2PMU, Vol_High, 1, Vol_Low, 0},
+			{PDN, Vol_Low, 0, Vol_Low, 0},
+			{RST, Vol_Low, 0, Vol_Low, 0},
+			{DOVDD, Vol_1800, 1, Vol_Low, 0},
+			{DVDD, Vol_1050, 2, Vol_Low, 0},
+			{AVDD, Vol_2800, 1, Vol_Low, 0},
+			{PDN, Vol_High, 1, Vol_Low, 0},
+			{RST, Vol_High, 1, Vol_Low, 0},
+			{SensorMCLK, Vol_High, 5, Vol_Low, 0},
+		},
+	},
+#endif
+#if defined(HI1631Q_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_HI1631Q_MIPI_RAW,
+		{
+			{VS2PMU, Vol_High, 1, Vol_Low, 0},
+			{RST, Vol_Low, 1, Vol_Low, 0},
+			{DOVDD, Vol_1800, 1, Vol_Low, 0},
+			{AVDD, Vol_2800, 1, Vol_Low, 0},
+			{EXTD2, Vol_1100, 1, Vol_Low, 0},
+			{SensorMCLK, Vol_High, 1, Vol_Low, 0},
+			{RST, Vol_High, 1, Vol_Low, 0},
+		},
+	},
+#endif
+#if defined(GC02M1_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_GC02M1_MIPI_RAW,
+		{
+			{VS2PMU, Vol_High, 1, Vol_Low, 0},
+			{PDN, Vol_High, 0, Vol_Low, 0},
+			{RST, Vol_Low, 0, Vol_Low, 0},
+			{DOVDD, Vol_1800, 1, Vol_Low, 0},
+			{EXTA2, Vol_2800, 1, Vol_Low, 0},
+			{SensorMCLK, Vol_High, 0, Vol_Low, 0},
+			{PDN, Vol_Low, 0, Vol_High, 0},
+			{RST, Vol_High, 5, Vol_Low, 0},
+		},
+	},
+#endif
+	{NULL, {{0}}}
+};
+#else
+struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
 #if defined(HI1339_MIPI_RAW)
 		{
 			SENSOR_DRVNAME_HI1339_MIPI_RAW,
@@ -1928,3 +1978,5 @@ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
 	{NULL,},
 };
 
+
+#endif /* X676C_CAM */

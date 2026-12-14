@@ -4,18 +4,31 @@
  */
 
 #include "regulator.h"
+#ifdef X676C_CAM
+#include "ext_ldo/ext_ldo.h"
+#endif
 
 
 static const int regulator_voltage[] = {
 	REGULATOR_VOLTAGE_0,
+#ifdef X676C_CAM
+	REGULATOR_VOLTAGE_900,
+#endif
 	REGULATOR_VOLTAGE_1000,
+#ifdef X676C_CAM
+	REGULATOR_VOLTAGE_1050,
+#endif
 	REGULATOR_VOLTAGE_1100,
 	REGULATOR_VOLTAGE_1200,
 	REGULATOR_VOLTAGE_1210,
 	REGULATOR_VOLTAGE_1220,
 	REGULATOR_VOLTAGE_1500,
 	REGULATOR_VOLTAGE_1800,
+#ifdef X676C_CAM
+	REGULATOR_VOLTAGE_2200,
+#else
 	REGULATOR_VOLTAGE_1804,
+#endif
 	REGULATOR_VOLTAGE_2500,
 	REGULATOR_VOLTAGE_2800,
 	REGULATOR_VOLTAGE_2900,
@@ -26,6 +39,11 @@ struct REGULATOR_CTRL regulator_control[REGULATOR_TYPE_MAX_NUM] = {
 	{"vcama1"},
 	{"vcamaf"},
 	{"vcamd"},
+#ifdef X676C_CAM
+	{"vs2pmu"},
+	{"exta2"},
+	{"extd2"},
+#endif
 	{"vcamio"},
 };
 
@@ -173,6 +191,15 @@ static enum IMGSENSOR_RETURN regulator_set(
 			atomic_dec(enable_cnt);
 		}
 	} else {
+#ifdef X676C_CAM
+		mutex_lock(&ext_ldo_mutex);
+		if (pin_state != IMGSENSOR_HW_PIN_STATE_LEVEL_0)
+			single_ldo_control(pin,
+				regulator_voltage[pin_state - IMGSENSOR_HW_PIN_STATE_LEVEL_0]);
+		else
+			single_ldo_disable(pin);
+		mutex_unlock(&ext_ldo_mutex);
+#endif
 		PK_DBG("regulator == NULL %d %d %d\n",
 				reg_type_offset,
 				pin,

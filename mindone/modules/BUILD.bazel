@@ -1231,6 +1231,28 @@ ddk_submodule(
     ],
 )
 
+ddk_submodule(
+    name = "flashlights-ocp81375",
+    srcs = [
+        "flashlights_ocp81375/flashlights-ocp81375.c",
+    ],
+    out = "flashlights-ocp81375.ko",
+    hdrs = glob([
+        "flashlights_ocp81375/**/*.h",
+        "flashlight/**/*.h",
+    ], allow_empty = True),
+    includes = [
+        "flashlights_ocp81375",
+        "flashlight",
+        "include",
+    ],
+    copts = _MINDONE_COPTS,
+    deps = [
+        ":mindone_headers",
+        ":mindone_batch_l0_6",
+    ],
+)
+
 ddk_module(
     name = "ged",
     srcs = [
@@ -1633,7 +1655,15 @@ ddk_module(
         "imgsensor_isp6s/common/v1_1/n3d_fsync/frame-sync/frame_sync.c",
         "imgsensor_isp6s/common/v1_1/n3d_fsync/frame-sync/frame_sync_algo.c",
         "imgsensor_isp6s/common/v1_1/n3d_fsync/frame-sync/frame_monitor.c",
-    ],
+    ] + select({
+        "//common/mindone:for_x676c": [
+            "imgsensor_isp6s/common/v1_1/camera_hw/ext_ldo/ext_ldo.c",
+            "imgsensor_isp6s/common/v1_1/s5kjn1_mipi_raw/s5kjn1mipiraw_Sensor.c",
+            "imgsensor_isp6s/common/v1_1/hi1631q_mipi_raw/hi1631qmipiraw_Sensor.c",
+            "imgsensor_isp6s/common/v1_1/gc02m1_mipi_raw/gc02m1mipi_Sensor.c",
+        ],
+        "//conditions:default": [],
+    }),
     out = "imgsensor_isp6s.ko",
     hdrs = glob([
         "imgsensor_isp6s/**/*.h",
@@ -1649,6 +1679,9 @@ ddk_module(
         "imgsensor_isp6s/common/v1_1/n3d_fsync",
         "imgsensor_isp6s/common/v1_1/n3d_fsync/frame-sync",
         "imgsensor_isp6s/common/v1_1/imx766_mipi_raw",
+        "imgsensor_isp6s/common/v1_1/s5kjn1_mipi_raw",
+        "imgsensor_isp6s/common/v1_1/hi1631q_mipi_raw",
+        "imgsensor_isp6s/common/v1_1/gc02m1_mipi_raw",
         "include",
     ],
     local_defines = [
@@ -1658,7 +1691,15 @@ ddk_module(
         "DFS_CTRL_BY_OPP",
         "SENINF_N3D_SUPPORT",
         "IMX766_MIPI_RAW",
-    ],
+    ] + select({
+        "//common/mindone:for_x676c": [
+            "X676C_CAM",
+            "S5KJN1_MIPI_RAW",
+            "HI1631Q_MIPI_RAW",
+            "GC02M1_MIPI_RAW",
+        ],
+        "//conditions:default": [],
+    }),
     copts = _MINDONE_COPTS,
     deps = [
         ":mindone_headers",
@@ -5756,7 +5797,10 @@ ddk_module(
         ":gz_irq_mod",
         ":mt6358_accdet",
         ":mtk_dvfsrc_devfreq",
-    ],
+    ] + select({
+        "//common/mindone:for_x676c": [":flashlights-ocp81375"],
+        "//conditions:default": [],
+    }),
 )
 
 ddk_module(

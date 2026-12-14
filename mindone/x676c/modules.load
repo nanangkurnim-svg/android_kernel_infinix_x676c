@@ -159,6 +159,7 @@ camera_rsc_isp60.ko
 camera_dip_isp6s.ko
 imgsensor_isp6s.ko
 flashlight.ko
+flashlights-ocp81375.ko
 mtk_vcodec_common.ko
 mtk-vcu.ko
 vdec_fmt.ko
