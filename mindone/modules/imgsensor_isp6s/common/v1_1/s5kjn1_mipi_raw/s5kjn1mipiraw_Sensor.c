@@ -60,7 +60,7 @@ extern unsigned int sub_camera_flag;
 #define PFX "S5KJN1"
 #define MY_LOGE(format, args...)	LOG_INF_NEW(format, ##args)
 #define LOG_INF_NEW(format, args...)    pr_debug(PFX "[%s] " format, __func__, ##args)
-#define LOG_INF(format, args...) printk(PFX "[JW][%s] " format, __func__, ##args)
+#define LOG_INF(format, args...) pr_debug(PFX "[%s] " format, __func__, ##args)
 
 #define LOG_1 LOG_INF("S5KJN1,MIPI 4LANE\n")
 #define SENSORDB LOG_INF
@@ -69,15 +69,6 @@ extern unsigned int sub_camera_flag;
 static DEFINE_SPINLOCK(imgsensor_drv_lock);
 
 static MUINT32 g_sync_mode = SENSOR_MASTER_SYNC_MODE;
-
-static char *scenarios[6] = {
-	"MSDK_SCENARIO_ID_CAMERA_PREVIEW",
-	"MSDK_SCENARIO_ID_CAMERA_CAPTURE_JPEG",
-	"MSDK_SCENARIO_ID_VIDEO_PREVIEW",
-	"MSDK_SCENARIO_ID_HIGH_SPEED_VIDEO",
-	"MSDK_SCENARIO_ID_SLIM_VIDEO",
-	"MSDK_SCENARIO_ID_MAX"
-};
 
 static imgsensor_info_struct imgsensor_info = {
 	.sensor_id = S5KJN1_SENSOR_ID,
@@ -2831,13 +2822,17 @@ static kal_uint16 table_write_cmos_sensor(kal_uint16 *para, kal_uint32 len)
     char puSendCmd[I2C_BUFFER_LEN];
     kal_uint32 tosend, IDX;
     kal_uint16 addr = 0, addr_last = 0, data = 0;
+    int retry;
 
     tosend = 0;
     IDX = 0;
-    while (len > IDX) {
+    while (IDX + 1 < len) {
+        if (tosend + 4 > I2C_BUFFER_LEN) {
+            iBurstWriteReg_multi(puSendCmd, tosend,
+                imgsensor.i2c_write_id, 4, imgsensor_info.i2c_speed);
+            tosend = 0;
+        }
         addr = para[IDX];
-        
-    {
         puSendCmd[tosend++] = (char)(addr >> 8);
         puSendCmd[tosend++] = (char)(addr & 0xFF);
         data = para[IDX + 1];
@@ -2845,22 +2840,17 @@ static kal_uint16 table_write_cmos_sensor(kal_uint16 *para, kal_uint32 len)
         puSendCmd[tosend++] = (char)(data & 0xFF);
         IDX += 2;
         addr_last = addr;
-        //LOG_INF("i2c_write_id start[0x%x] Addr[0x%x] Data[0x%x] addr_last[0x%x]\n", imgsensor.i2c_write_id, addr, data, addr_last);
-    }
 
-	/* Write when remain buffer size is less than 4 bytes or reach end of data */
-	    if ((I2C_BUFFER_LEN - tosend) < 4 || IDX == len || addr != addr_last) {
-	        
-	        LOG_INF("i2c_write_id end[0x%x] Addr[0x%x] Data[0x%x] addr_last[0x%x], tosend[%d], IDX[%d], len[%d]\n", imgsensor.i2c_write_id, addr, data, addr_last,
-	        tosend, IDX, len );
-
-	        while(iBurstWriteReg_multi(puSendCmd, tosend,
-	            imgsensor.i2c_write_id, 4, imgsensor_info.i2c_speed) != 0 )
-	            {
-	                LOG_INF("iBurstWriteReg_multi FAIL!, retry!");
-	            }
-	        tosend = 0;
-	    }
+        /* Write when remain buffer size is less than 4 bytes or reach end of data */
+        if ((I2C_BUFFER_LEN - tosend) < 4 || IDX + 1 >= len || addr != addr_last) {
+            for (retry = 0; retry < 3; retry++) {
+                if (iBurstWriteReg_multi(puSendCmd, tosend,
+                    imgsensor.i2c_write_id, 4, imgsensor_info.i2c_speed) == 0)
+                    break;
+                LOG_INF("iBurstWriteReg_multi FAIL!, retry %d\n", retry);
+            }
+            tosend = 0;
+        }
     }
     return 0;
 }
@@ -2881,6 +2871,8 @@ static void set_max_framerate(UINT16 framerate, kal_bool min_framelength_en)
 	kal_uint32 frame_length = imgsensor.frame_length;
 
 	LOG_INF("framerate = %d, min framelength should enable(%d)\n", framerate, min_framelength_en);
+	if (framerate == 0 || imgsensor.line_length == 0)
+		return;
 
 	frame_length = imgsensor.pclk / framerate * 10 / imgsensor.line_length;
 	spin_lock(&imgsensor_drv_lock);
@@ -2926,7 +2918,7 @@ static void write_shutter(kal_uint32 shutter)
 		imgsensor.frame_length = imgsensor_info.max_frame_length;
 	spin_unlock(&imgsensor_drv_lock);
 	shutter = (shutter < imgsensor_info.min_shutter) ? imgsensor_info.min_shutter : shutter;
-	if (imgsensor.autoflicker_en)
+	if (imgsensor.autoflicker_en && imgsensor.line_length && imgsensor.frame_length)
 	{
 		realtime_fps = imgsensor.pclk / imgsensor.line_length * 10 / imgsensor.frame_length;
 		if (realtime_fps >= 297 && realtime_fps <= 305)
@@ -3085,7 +3077,7 @@ static void set_shutter_frame_length(kal_uint16 shutter,
 	shutter = (shutter < imgsensor_info.min_shutter) ? imgsensor_info.min_shutter : shutter;
 	shutter = (shutter > (imgsensor_info.max_frame_length - imgsensor_info.margin)) ? (imgsensor_info.max_frame_length - imgsensor_info.margin) : shutter;
 
-	if (imgsensor.autoflicker_en) {
+	if (imgsensor.autoflicker_en && imgsensor.line_length && imgsensor.frame_length) {
 		realtime_fps = imgsensor.pclk / imgsensor.line_length * 10 / imgsensor.frame_length;
 		if (realtime_fps >= 297 && realtime_fps <= 305)
 			set_max_framerate(296, 0);
@@ -3416,7 +3408,8 @@ static kal_uint32 get_imgsensor_id(UINT32 *sensor_id)
 
 	LOG_INF("[%s] +", __func__);
 
-    while (imgsensor_info.i2c_addr_table[i] != 0xff) {
+    while (i < ARRAY_SIZE(imgsensor_info.i2c_addr_table) &&
+	   imgsensor_info.i2c_addr_table[i] != 0xff) {
 	spin_lock(&imgsensor_drv_lock);
 	imgsensor.i2c_write_id = imgsensor_info.i2c_addr_table[i];
 	spin_unlock(&imgsensor_drv_lock);
@@ -3424,7 +3417,7 @@ static kal_uint32 get_imgsensor_id(UINT32 *sensor_id)
 	    *sensor_id = return_sensor_id();
 	if (*sensor_id == imgsensor_info.sensor_id) {
 
-			LOG_INF("i2c write id: 0x%x, ReadOut sensor id: 0x%x, imgsensor_info.sensor_id:0x%x.\n", imgsensor.i2c_write_id, *sensor_id, imgsensor_info.sensor_id);
+			pr_info("s5kjn1: i2c write id: 0x%x, sensor id: 0x%x\n", imgsensor.i2c_write_id, *sensor_id);
 		return ERROR_NONE;
 	}
 			LOG_INF("Read sensor id fail, i2c write id: 0x%x, ReadOut sensor id: 0x%x, imgsensor_info.sensor_id:0x%x.\n", imgsensor.i2c_write_id, *sensor_id, imgsensor_info.sensor_id);
@@ -3468,7 +3461,8 @@ static kal_uint32 open(void)
 	LOG_INF("[%s] +", __func__);
 	LOG_1;
     //sensor have two i2c address 0x6c 0x6d & 0x21 0x20, we should detect the module used i2c address
-    while (imgsensor_info.i2c_addr_table[i] != 0xff) {
+    while (i < ARRAY_SIZE(imgsensor_info.i2c_addr_table) &&
+	   imgsensor_info.i2c_addr_table[i] != 0xff) {
 	spin_lock(&imgsensor_drv_lock);
 	imgsensor.i2c_write_id = imgsensor_info.i2c_addr_table[i];
 	spin_unlock(&imgsensor_drv_lock);
@@ -3860,7 +3854,7 @@ static kal_uint32 get_info(enum MSDK_SCENARIO_ID_ENUM scenario_id,
 static kal_uint32 control(enum MSDK_SCENARIO_ID_ENUM scenario_id, MSDK_SENSOR_EXPOSURE_WINDOW_STRUCT *image_window,
 					  MSDK_SENSOR_CONFIG_STRUCT *sensor_config_data)
 {
-	LOG_INF("scenario_id = %d[%s]\n", scenario_id, scenarios[scenario_id]);
+	LOG_INF("scenario_id = %d\n", scenario_id);
 	LOG_INF("[%s] +", __func__);
 	spin_lock(&imgsensor_drv_lock);
 	imgsensor.current_scenario_id = scenario_id;
@@ -3929,7 +3923,9 @@ static kal_uint32 set_max_framerate_by_scenario(enum MSDK_SCENARIO_ID_ENUM scena
 {
 	kal_uint32 frame_length;
 
-	LOG_INF("scenario_id = %d[%s], framerate = %d\n", scenario_id, scenarios[scenario_id], framerate);
+	LOG_INF("scenario_id = %d, framerate = %d\n", scenario_id, framerate);
+	if (framerate == 0)
+		return ERROR_NONE;
 
 	switch (scenario_id) {
 	case MSDK_SCENARIO_ID_CAMERA_PREVIEW:
@@ -4004,6 +4000,8 @@ static kal_uint32 set_max_framerate_by_scenario(enum MSDK_SCENARIO_ID_ENUM scena
 static kal_uint32 get_default_framerate_by_scenario(enum MSDK_SCENARIO_ID_ENUM scenario_id, MUINT32 *framerate)
 {
 	LOG_INF("scenario_id = %d\n", scenario_id);
+	if (!framerate)
+		return ERROR_NONE;
 
 	switch (scenario_id) {
 	case MSDK_SCENARIO_ID_CAMERA_PREVIEW:
@@ -4022,6 +4020,7 @@ static kal_uint32 get_default_framerate_by_scenario(enum MSDK_SCENARIO_ID_ENUM s
 		*framerate = imgsensor_info.slim_video.max_framerate;
 	break;
 	default:
+		*framerate = imgsensor_info.pre.max_framerate;
 	break;
 	}
 
@@ -4069,131 +4068,6 @@ static kal_uint32 set_test_pattern_mode(kal_bool enable)
 	return ERROR_NONE;
 }
 
-static char *features[300] = {
-
-	"SENSOR_FEATURE_BEGIN,                              ",
-	"SENSOR_FEATURE_GET_RESOLUTION,						",
-	"SENSOR_FEATURE_GET_OFFSET_TO_START_OF_EXPOSURE,    ",
-	"SENSOR_FEATURE_GET_PERIOD,                         ",
-	"SENSOR_FEATURE_GET_PIXEL_CLOCK_FREQ,               ",
-	"SENSOR_FEATURE_SET_ESHUTTER,                       ",
-	"SENSOR_FEATURE_SET_NIGHTMODE,                      ",
-	"SENSOR_FEATURE_SET_GAIN,                           ",
-	"SENSOR_FEATURE_SET_DUAL_GAIN,                      ",
-	"SENSOR_FEATURE_SET_GAIN_AND_ESHUTTER,              ",
-	"SENSOR_FEATURE_SET_FLASHLIGHT,                     ",
-	"SENSOR_FEATURE_SET_ISP_MASTER_CLOCK_FREQ,          ",
-	"SENSOR_FEATURE_SET_REGISTER,                       ",
-	"SENSOR_FEATURE_GET_REGISTER,                       ",
-	"SENSOR_FEATURE_SET_CCT_REGISTER,                   ",
-	"SENSOR_FEATURE_GET_CCT_REGISTER,                   ",
-	"SENSOR_FEATURE_SET_ENG_REGISTER,                   ",
-	"SENSOR_FEATURE_GET_ENG_REGISTER,                   ",
-	"SENSOR_FEATURE_GET_REGISTER_DEFAULT,               ",
-	"SENSOR_FEATURE_GET_CONFIG_PARA,                    ",
-	"SENSOR_FEATURE_CAMERA_PARA_TO_SENSOR,              ",
-	"SENSOR_FEATURE_SENSOR_TO_CAMERA_PARA,              ",
-	"SENSOR_FEATURE_GET_GROUP_COUNT,                    ",
-	"SENSOR_FEATURE_GET_GROUP_INFO,                     ",
-	"SENSOR_FEATURE_GET_ITEM_INFO,                      ",
-	"SENSOR_FEATURE_SET_ITEM_INFO,                      ",
-	"SENSOR_FEATURE_GET_ENG_INFO,                       ",
-	"SENSOR_FEATURE_GET_LENS_DRIVER_ID,                 ",
-	"SENSOR_FEATURE_SET_YUV_CMD,                        ",
-	"SENSOR_FEATURE_SET_VIDEO_MODE,                     ",
-	"SENSOR_FEATURE_SET_TARGET_FRAME_RATE,              ",
-	"SENSOR_FEATURE_SET_CALIBRATION_DATA,               ",
-	"SENSOR_FEATURE_SET_SENSOR_SYNC,                    ",
-	"SENSOR_FEATURE_INITIALIZE_AF,                      ",
-	"SENSOR_FEATURE_CONSTANT_AF,                        ",
-	"SENSOR_FEATURE_INFINITY_AF,                        ",
-	"SENSOR_FEATURE_MOVE_FOCUS_LENS,                    ",
-	"SENSOR_FEATURE_GET_AF_STATUS,                      ",
-	"SENSOR_FEATURE_GET_AE_STATUS,                      ",
-	"SENSOR_FEATURE_GET_AWB_STATUS,                     ",
-	"SENSOR_FEATURE_GET_AF_INF,                         ",
-	"SENSOR_FEATURE_GET_AF_MACRO,                       ",
-	"SENSOR_FEATURE_CHECK_SENSOR_ID,                    ",
-	"SENSOR_FEATURE_SET_AUTO_FLICKER_MODE,              ",
-	"SENSOR_FEATURE_SET_TEST_PATTERN,                   ",
-	"SENSOR_FEATURE_SET_SOFTWARE_PWDN,                  ",
-	"SENSOR_FEATURE_SINGLE_FOCUS_MODE,                  ",
-	"SENSOR_FEATURE_CANCEL_AF,                          ",
-	"SENSOR_FEATURE_SET_AF_WINDOW,                      ",
-	"SENSOR_FEATURE_GET_EV_AWB_REF,                     ",
-	"SENSOR_FEATURE_GET_SHUTTER_GAIN_AWB_GAIN,          ",
-	"SENSOR_FEATURE_GET_AF_MAX_NUM_FOCUS_AREAS,         ",
-	"SENSOR_FEATURE_GET_AE_MAX_NUM_METERING_AREAS,      ",
-	"SENSOR_FEATURE_SET_AE_WINDOW,                      ",
-	"SENSOR_FEATURE_GET_EXIF_INFO,                      ",
-	"SENSOR_FEATURE_GET_DELAY_INFO,                     ",
-	"SENSOR_FEATURE_SET_SLAVE_I2C_ID,                   ",
-	"SENSOR_FEATURE_SUSPEND,                            ",
-	"SENSOR_FEATURE_RESUME,                             ",
-	"SENSOR_FEATURE_SET_MAX_FRAME_RATE_BY_SCENARIO,     ",
-	"SENSOR_FEATURE_GET_DEFAULT_FRAME_RATE_BY_SCENARIO, ",
-	"SENSOR_FEATURE_GET_AE_AWB_LOCK_INFO,               ",
-	"SENSOR_FEATURE_AUTOTEST_CMD,                       ",
-	"SENSOR_FEATURE_GET_TEST_PATTERN_CHECKSUM_VALUE,    ",
-	"SENSOR_FEATURE_GET_TEMPERATURE_VALUE,              ",
-	"SENSOR_FEATURE_GET_SENSOR_CURRENT_TEMPERATURE,     ",
-	"SENSOR_FEATURE_GET_AE_FLASHLIGHT_INFO,             ",
-	"SENSOR_FEATURE_GET_TRIGGER_FLASHLIGHT_INFO,        ",
-	"SENSOR_FEATURE_SET_YUV_3A_CMD,                     ",
-	"SENSOR_FEATURE_SET_N3D_I2C_STREAM_REGDATA,         ",
-	"SENSOR_FEATURE_SET_N3D_STOP_STREAMING,             ",
-	"SENSOR_FEATURE_SET_N3D_START_STREAMING,            ",
-	"SENSOR_FEATURE_GET_SENSOR_N3D_STREAM_TO_VSYNC_TIME,",
-	"SENSOR_FEATURE_SET_ESHUTTER_GAIN,                  ",
-	"SENSOR_FEATURE_SET_OB_LOCK,                        ",
-	"SENSOR_FEATURE_SET_SENSOR_OTP_AWB_CMD,             ",
-	"SENSOR_FEATURE_SET_SENSOR_OTP_LSC_CMD,             ",
-	"SENSOR_FEATURE_GET_YUV_CAPTURE_OUTPUT_JPEG,        ",
-	"SENSOR_FEATURE_SET_YUV_JPEG_PARA,                  ",
-	"SENSOR_FEATURE_GET_YUV_JPEG_INFO,                  ",
-	"SENSOR_FEATURE_SET_FRAMERATE,                      ",
-	"SENSOR_FEATURE_SET_HDR,                            ",
-	"SENSOR_FEATURE_GET_CROP_INFO,                      ",
-	"SENSOR_FEATURE_GET_VC_INFO,                        ",
-	"SENSOR_FEATURE_SET_IHDR_SHUTTER_GAIN,              ",
-	"SENSOR_FEATURE_SET_AWB_GAIN,                       ",
-	"SENSOR_FEATURE_SET_MIN_MAX_FPS,                    ",
-	"SENSOR_FEATURE_GET_PDAF_INFO,                      ",
-	"SENSOR_FEATURE_GET_PDAF_DATA,                      ",
-	"SENSOR_FEATURE_SET_PDFOCUS_AREA,                   ",
-	"SENSOR_FEATURE_GET_SENSOR_PDAF_CAPACITY,           ",
-	"SENSOR_FEATURE_DEBUG_IMGSENSOR,                    ",
-	"SENSOR_FEATURE_SET_HDR_SHUTTER,                    ",
-	"SENSOR_FEATURE_SET_ISO,                            ",
-	"SENSOR_FEATURE_SET_PDAF,                           ",
-	"SENSOR_FEATURE_SET_SHUTTER_FRAME_TIME,             ",
-	"SENSOR_FEATURE_SET_SHUTTER_BUF_MODE,               ",
-	"SENSOR_FEATURE_SET_GAIN_BUF_MODE,                  ",
-	"SENSOR_FEATURE_SET_I2C_BUF_MODE_EN,                ",
-	"SENSOR_FEATURE_GET_SENSOR_HDR_CAPACITY,            ",
-	"SENSOR_FEATURE_GET_PDAF_TYPE,                      ",
-	"SENSOR_FEATURE_SET_PDAF_TYPE,                      ",
-	"SENSOR_FEATURE_GET_PDAF_REG_SETTING,               ",
-	"SENSOR_FEATURE_SET_PDAF_REG_SETTING,               ",
-	"SENSOR_FEATURE_SET_STREAMING_SUSPEND,              ",
-	"SENSOR_FEATURE_SET_STREAMING_RESUME,               ",
-	"SENSOR_FEATURE_OPEN,                               ",
-	"SENSOR_FEATURE_CLOSE,                              ",
-	"SENSOR_FEATURE_SET_DRIVER,                         ",
-	"SENSOR_FEATURE_CHECK_IS_ALIVE,                     ",
-	"SENSOR_FEATURE_GET_4CELL_DATA,                     ",
-	"SENSOR_FEATURE_SET_WAKE_LOCK,                      ",
-	"SENSOR_FEATURE_GET_MIPI_PIXEL_RATE,                ",
-	"SENSOR_FEATURE_SET_HDR_ATR,                        ",
-	"SENSOR_FEATURE_SET_HDR_TRI_GAIN,                   ",
-	"SENSOR_FEATURE_SET_HDR_TRI_SHUTTER,                ",
-	"SENSOR_FEATURE_SET_LSC_TBL,                        ",
-	"SENSOR_FEATURE_GET_SENSOR_SYNC_MODE_CAPACITY,      ",
-	"SENSOR_FEATURE_GET_SENSOR_SYNC_MODE,               ",
-	"SENSOR_FEATURE_SET_SENSOR_SYNC_MODE,               ",
-	"SENSOR_FEATURE_GET_PIXEL_RATE,                     ",
-	"SENSOR_FEATURE_MAX									"
-};
 
 static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 			     UINT8 *feature_para, UINT32 *feature_para_len)
@@ -4213,7 +4087,7 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 	struct SENSOR_VC_INFO_STRUCT *pvcinfo;
 	#endif
 
-	LOG_INF("feature_id = %d[%s]\n", feature_id, features[feature_id-SENSOR_FEATURE_START]);
+	LOG_INF("feature_id = %d\n", feature_id);
 	switch (feature_id) {
 
 		case SENSOR_FEATURE_GET_ANA_GAIN_TABLE:
@@ -4397,6 +4271,8 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 	    //LOG_INF("SENSOR_FEATURE_GET_CROP_INFO scenarioId:%lld\n", (UINT32)*feature_data);
 
 	    wininfo = (struct SENSOR_WINSIZE_INFO_STRUCT *)(uintptr_t)(*(feature_data+1));
+	    if (!wininfo)
+	        break;
 
 		switch (*feature_data_32) {
 			case MSDK_SCENARIO_ID_CAMERA_CAPTURE_JPEG:
@@ -4444,6 +4320,8 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 	case SENSOR_FEATURE_GET_PDAF_INFO:
 			LOG_INF("SENSOR_FEATURE_GET_PDAF_INFO scenarioID:%lld\n ", *feature_data);
 			PDAFinfo = (struct SET_PD_BLOCK_INFO_T *)(uintptr_t)(*(feature_data+1));
+			if (!PDAFinfo)
+				break;
 
 		switch (*feature_data)
 		{
@@ -4464,7 +4342,9 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 			(UINT16) *feature_data);
 		pvcinfo =
 			(struct SENSOR_VC_INFO_STRUCT *) (uintptr_t) (*(feature_data + 1));
-		
+		if (!pvcinfo)
+			break;
+
 			switch (*feature_data_32) {
 			case MSDK_SCENARIO_ID_CAMERA_CAPTURE_JPEG:
 					pr_info("+ CAPTURE_JPEG \n");

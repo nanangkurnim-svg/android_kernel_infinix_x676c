@@ -236,7 +236,13 @@ static void hi1631q_table_write_cmos_sensor(kal_uint16 *para, kal_uint32 len)
 	kal_uint32 tosend = 0, idx = 0;
 	kal_uint16 addr, data;
 
-	while (len > idx) {
+	while (idx + 1 < len) {
+		if (tosend + 4 > I2C_BUFFER_LEN) {
+			iBurstWriteReg_multi(puSendCmd, tosend,
+					     imgsensor.i2c_write_id, 4,
+					     imgsensor_info.i2c_speed);
+			tosend = 0;
+		}
 		addr = para[idx];
 		puSendCmd[tosend++] = (char)(addr >> 8);
 		puSendCmd[tosend++] = (char)(addr & 0xFF);
@@ -245,7 +251,7 @@ static void hi1631q_table_write_cmos_sensor(kal_uint16 *para, kal_uint32 len)
 		puSendCmd[tosend++] = (char)(data & 0xFF);
 		idx += 2;
 
-		if ((I2C_BUFFER_LEN - tosend) < 4 || idx == len) {
+		if ((I2C_BUFFER_LEN - tosend) < 4 || idx + 1 >= len) {
 			iBurstWriteReg_multi(puSendCmd, tosend,
 					     imgsensor.i2c_write_id, 4,
 					     imgsensor_info.i2c_speed);
@@ -261,7 +267,11 @@ static void set_dummy(void)
 
 static void set_max_framerate(UINT16 framerate, kal_bool min_framelength_en)
 {
-	kal_uint32 frame_length = imgsensor.pclk / framerate * 10 / imgsensor.line_length;
+	kal_uint32 frame_length;
+
+	if (framerate == 0 || imgsensor.line_length == 0)
+		return;
+	frame_length = imgsensor.pclk / framerate * 10 / imgsensor.line_length;
 
 	spin_lock(&imgsensor_drv_lock);
 	imgsensor.frame_length = (frame_length > imgsensor.min_frame_length) ?
@@ -295,7 +305,7 @@ static void write_shutter(kal_uint32 shutter)
 	shutter = (shutter > (imgsensor_info.max_frame_length - imgsensor_info.margin)) ?
 		  (imgsensor_info.max_frame_length - imgsensor_info.margin) : shutter;
 
-	if (imgsensor.autoflicker_en) {
+	if (imgsensor.autoflicker_en && imgsensor.line_length && imgsensor.frame_length) {
 		realtime_fps = imgsensor.pclk / imgsensor.line_length * 10 /
 			       imgsensor.frame_length;
 		if (realtime_fps >= 297 && realtime_fps <= 305)
@@ -359,7 +369,8 @@ static kal_uint32 get_imgsensor_id(UINT32 *sensor_id)
 {
 	kal_uint8 i = 0, retry = 2;
 
-	while (imgsensor_info.i2c_addr_table[i] != 0xff) {
+	while (i < ARRAY_SIZE(imgsensor_info.i2c_addr_table) &&
+	       imgsensor_info.i2c_addr_table[i] != 0xff) {
 		spin_lock(&imgsensor_drv_lock);
 		imgsensor.i2c_write_id = imgsensor_info.i2c_addr_table[i];
 		spin_unlock(&imgsensor_drv_lock);
@@ -385,7 +396,8 @@ static kal_uint32 open(void)
 	kal_uint8 i = 0, retry = 2;
 	kal_uint32 sensor_id = 0;
 
-	while (imgsensor_info.i2c_addr_table[i] != 0xff) {
+	while (i < ARRAY_SIZE(imgsensor_info.i2c_addr_table) &&
+	       imgsensor_info.i2c_addr_table[i] != 0xff) {
 		spin_lock(&imgsensor_drv_lock);
 		imgsensor.i2c_write_id = imgsensor_info.i2c_addr_table[i];
 		spin_unlock(&imgsensor_drv_lock);
@@ -684,6 +696,8 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 		break;
 	case SENSOR_FEATURE_GET_CROP_INFO:
 		wininfo = (struct SENSOR_WINSIZE_INFO_STRUCT *)(uintptr_t)(*(feature_data + 1));
+		if (!wininfo)
+			break;
 		switch (*feature_data_32) {
 		case MSDK_SCENARIO_ID_CAMERA_CAPTURE_JPEG:
 			memcpy(wininfo, &imgsensor_winsize_info[1], sizeof(*wininfo)); break;
