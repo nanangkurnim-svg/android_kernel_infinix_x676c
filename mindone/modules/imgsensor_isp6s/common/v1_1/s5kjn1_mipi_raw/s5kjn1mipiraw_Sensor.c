@@ -4270,9 +4270,9 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 	case SENSOR_FEATURE_GET_CROP_INFO:
 	    //LOG_INF("SENSOR_FEATURE_GET_CROP_INFO scenarioId:%lld\n", (UINT32)*feature_data);
 
-	    wininfo = (struct SENSOR_WINSIZE_INFO_STRUCT *)(uintptr_t)(*(feature_data+1));
-	    if (!wininfo)
-	        break;
+		wininfo = (struct SENSOR_WINSIZE_INFO_STRUCT *)(uintptr_t)(*(feature_data+1));
+		if (!wininfo)
+			break;
 
 		switch (*feature_data_32) {
 			case MSDK_SCENARIO_ID_CAMERA_CAPTURE_JPEG:
@@ -4319,9 +4319,9 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 		//////////////////////////////////////////////////
 	case SENSOR_FEATURE_GET_PDAF_INFO:
 			LOG_INF("SENSOR_FEATURE_GET_PDAF_INFO scenarioID:%lld\n ", *feature_data);
-			PDAFinfo = (struct SET_PD_BLOCK_INFO_T *)(uintptr_t)(*(feature_data+1));
-			if (!PDAFinfo)
-				break;
+		PDAFinfo = (struct SET_PD_BLOCK_INFO_T *)(uintptr_t)(*(feature_data+1));
+		if (!PDAFinfo)
+			break;
 
 		switch (*feature_data)
 		{
@@ -4345,7 +4345,7 @@ static kal_uint32 feature_control(MSDK_SENSOR_FEATURE_ENUM feature_id,
 		if (!pvcinfo)
 			break;
 
-			switch (*feature_data_32) {
+		switch (*feature_data_32) {
 			case MSDK_SCENARIO_ID_CAMERA_CAPTURE_JPEG:
 					pr_info("+ CAPTURE_JPEG \n");
 					memcpy((void *)pvcinfo, (void *)&SENSOR_VC_INFO[2],
