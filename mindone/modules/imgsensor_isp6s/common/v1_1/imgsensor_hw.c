@@ -23,12 +23,21 @@ int last_sensor_idx; // prize add by zhuzhengjiang for  switch camera slow
 /*the index is consistent with enum IMGSENSOR_HW_PIN*/
 char * const imgsensor_hw_pin_names[] = {
 	"none",
+#ifdef X676C_CAM
+	"pdn",
+#else
 	"pnd", // prize add by zhuzhengjiang
+#endif
 	"rst",
 	"vcama",
 	"vcama1",
 	"vcamaf",
 	"vcamd",
+#ifdef X676C_CAM
+	"vs2pmu",
+	"exta2",
+	"extd2",
+#endif
 	"vcamio",
 	"mipi_switch_en",
 	"mipi_switch_sel",

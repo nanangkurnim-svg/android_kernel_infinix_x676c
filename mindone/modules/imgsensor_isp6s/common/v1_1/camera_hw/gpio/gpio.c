@@ -10,8 +10,13 @@
 struct GPIO_PINCTRL gpio_pinctrl_list_cam[
 			GPIO_CTRL_STATE_MAX_NUM_CAM] = {
 	/* Main */
+#ifdef X676C_CAM
+	{"pdn1"},
+	{"pdn0"},
+#else
 	{"pnd1"},
 	{"pnd0"},
+#endif
 	{"rst1"},
 	{"rst0"},
 	{"ldo_vcama_1"},

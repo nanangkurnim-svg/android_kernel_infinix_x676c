@@ -54,6 +54,7 @@ extcon_mtk_usb	extcon_mtk_usb.ko	ddk	yes	vendor_dlkm,recovery	extcon_mtk_usb
 fhctl	fhctl.ko	ddk	yes	vendor_dlkm	fhctl
 flashlight	flashlight.ko	ddk	yes	vendor_dlkm	flashlight
 flashlights-dummy-gpio	flashlights-dummy-gpio.ko	ddk	yes	vendor_dlkm	flashlights_dummy_gpio
+flashlights-ocp81375	flashlights-ocp81375.ko	ddk	no	-	flashlights_ocp81375
 ft3519	ft3519.ko	ddk	no	-	ft3519
 ged	ged.ko	ddk	yes	vendor_dlkm	ged
 gps_drv_stp	gps_drv_stp.ko	ddk	yes	vendor_dlkm	gps_drv_stp
