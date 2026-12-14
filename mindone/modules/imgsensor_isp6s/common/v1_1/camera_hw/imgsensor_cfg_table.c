@@ -244,10 +244,11 @@ struct IMGSENSOR_HW_CFG imgsensor_custom_config[] = {
 	{IMGSENSOR_SENSOR_IDX_NONE}
 };
 
+#endif /* X676C_CAM */
+
 struct IMGSENSOR_HW_POWER_SEQ platform_power_sequence[] = {
 	{NULL}
 };
-#endif /* X676C_CAM */
 
 struct IMGSENSOR_HW_CFG imgsensor_mt8781_config[] = {
 	{

@@ -3676,7 +3676,6 @@ static int aw_i2c_probe(struct i2c_client *i2c)
 err_irq_config:
 err_ctrl_init:
 err_chip_private_init:
-err_irq_gpio_request:
 err_reset_gpio_request:
 err_parse_dt:
 err_id:

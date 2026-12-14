@@ -488,9 +488,9 @@ static int ocp81375_i2c_probe(struct i2c_client *client)
 
 	INIT_WORK(&ocp81375_work_ch1, ocp81375_work_disable_ch1);
 	INIT_WORK(&ocp81375_work_ch2, ocp81375_work_disable_ch2);
-	hrtimer_setup(&ocp81375_timer_ch1, ocp81375_timer_func_ch1,
+	mindone_hrtimer_setup(&ocp81375_timer_ch1, ocp81375_timer_func_ch1,
 		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	hrtimer_setup(&ocp81375_timer_ch2, ocp81375_timer_func_ch2,
+	mindone_hrtimer_setup(&ocp81375_timer_ch2, ocp81375_timer_func_ch2,
 		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	ocp81375_timeout_ms[OCP81375_CHANNEL_CH1] = 100;
 	ocp81375_timeout_ms[OCP81375_CHANNEL_CH2] = 100;
