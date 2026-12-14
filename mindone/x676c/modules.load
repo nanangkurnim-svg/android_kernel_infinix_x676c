@@ -43,6 +43,7 @@ cmdq_platform_mt6789.ko
 cmdq_helper_inf.ko
 mtk_panel_ext.ko
 panel-ili7835.ko
+ft3519.ko
 mtk-uart-apdma.ko
 phy-generic.ko
 phy_mtk_tphy.ko

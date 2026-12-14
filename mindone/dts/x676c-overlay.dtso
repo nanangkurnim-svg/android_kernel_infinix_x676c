@@ -94,22 +94,31 @@
 	};
 };
 
+&pio {
+	ft_irq_pins: ft-irq-pins {
+		pins-irq {
+			pinmux = <0x900>;
+			input-enable;
+		};
+	};
+};
+
 &i2c0 {
 	#address-cells = <1>;
 	#size-cells = <0>;
+	status = "okay";
 
 	cap_touch@38 {
-		compatible = "mediatek,cap_touch";
+		compatible = "focaltech,ft3519";
 		reg = <0x38>;
 		vtouch-supply = <&mt6358_vio28_reg>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&ft_irq_pins>;
 		interrupt-parent = <&pio>;
 		interrupts = <9 2>;
-		focaltech,reset-gpio = <&pio 152 0>;
-		focaltech,power-gpio = <&pio 62 0>;
-		focaltech,irq-gpio = <&pio 9 0>;
-		focaltech,max-touch-number = <5>;
-		focaltech,display-coords = <0 0 1079 2399>;
-		status = "disabled";
+		reset-gpios = <&pio 152 1>;
+		power-gpios = <&pio 62 0>;
+		status = "okay";
 	};
 };
 

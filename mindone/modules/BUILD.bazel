@@ -4422,6 +4422,12 @@ ddk_submodule(
 )
 
 ddk_submodule(
+    name = "ft3519",
+    srcs = ["ft3519/ft3519.c"],
+    out = "ft3519.ko",
+)
+
+ddk_submodule(
     name = "panel_ili7835",
     srcs = ["panel_ili7835/panel-ili7835.c"],
     out = "panel-ili7835.ko",
@@ -5782,7 +5788,7 @@ ddk_module(
         ":tkcore_drv",
         ":vdec_fmt",
     ] + select({
-        "//common/mindone:for_x676c": [":panel_ili7835"],
+        "//common/mindone:for_x676c": [":ft3519", ":panel_ili7835"],
         "//conditions:default": [],
     }),
 )
