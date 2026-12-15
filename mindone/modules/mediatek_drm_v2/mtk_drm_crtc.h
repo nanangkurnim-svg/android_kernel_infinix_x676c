@@ -932,6 +932,7 @@ void mtk_crtc_addon_connector_connect(struct drm_crtc *crtc, struct cmdq_pkt *ha
 void mtk_drm_crtc_dump(struct drm_crtc *crtc);
 void mtk_drm_crtc_analysis(struct drm_crtc *crtc);
 bool mtk_crtc_is_frame_trigger_mode(struct drm_crtc *crtc);
+int mtk_crtc_flush_before_stop(struct mtk_drm_crtc *mtk_crtc, struct cmdq_pkt *pkt);
 void mtk_crtc_wait_frame_done(struct mtk_drm_crtc *mtk_crtc,
 			      struct cmdq_pkt *cmdq_handle,
 			      enum CRTC_DDP_PATH ddp_path,

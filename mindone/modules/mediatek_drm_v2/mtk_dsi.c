@@ -3967,19 +3967,24 @@ static int mtk_dsi_wait_cmd_frame_done(struct mtk_dsi *dsi,
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(dsi->encoder.crtc);
 	struct cmdq_pkt *handle;
 	bool new_doze_state = mtk_dsi_doze_state(dsi);
+	int ret;
 
 	/* Waiting CLIENT_DSI_CFG thread done */
 	if (drm_crtc_index(dsi->encoder.crtc) == 0) {
 		mtk_crtc_pkt_create(&handle, &mtk_crtc->base,
 				mtk_crtc->gce_obj.client[CLIENT_DSI_CFG]);
-		cmdq_pkt_flush(handle);
+		ret = mtk_crtc_flush_before_stop(mtk_crtc, handle);
 		cmdq_pkt_destroy(handle);
+		if (ret < 0)
+			return ret;
 	}
 
 	mtk_crtc_pkt_create(&handle, &mtk_crtc->base,
 			mtk_crtc->gce_obj.client[CLIENT_CFG]);
-	cmdq_pkt_flush(handle);
+	ret = mtk_crtc_flush_before_stop(mtk_crtc, handle);
 	cmdq_pkt_destroy(handle);
+	if (ret < 0)
+		return ret;
 
 	mtk_crtc_pkt_create(&handle,
 		&mtk_crtc->base,
@@ -4011,9 +4016,9 @@ static int mtk_dsi_wait_cmd_frame_done(struct mtk_dsi *dsi,
 			mtk_crtc->gce_obj.event[EVENT_STREAM_BLOCK]);
 	}
 
-	cmdq_pkt_flush(handle);
+	ret = mtk_crtc_flush_before_stop(mtk_crtc, handle);
 	cmdq_pkt_destroy(handle);
-	return 0;
+	return ret;
 }
 
 static void mtk_output_dsi_disable(struct mtk_dsi *dsi, struct cmdq_pkt *cmdq_handle,
@@ -4060,6 +4065,17 @@ static void mtk_output_dsi_disable(struct mtk_dsi *dsi, struct cmdq_pkt *cmdq_ha
 	if (mtk_crtc_with_event_loop(dsi->encoder.crtc) &&
 			(mtk_dsi_is_cmd_mode(&dsi->ddp_comp)))
 		mtk_crtc_stop_event_loop(dsi->encoder.crtc);
+
+	/* No trigger can restart DSI here. Release a wedged transfer before
+	 * sending the panel's display-off/sleep commands on the same link.
+	 */
+	if (of_machine_is_compatible("infinix,x676c") && mtk_crtc->enabled &&
+	    dsi->clk_refcnt > 0 && dsi->ddp_comp.id == DDP_COMPONENT_DSI0 &&
+	    mtk_dsi_is_cmd_mode(&dsi->ddp_comp) &&
+	    (readl(dsi->regs + DSI_INTSTA) & DSI_BUSY)) {
+		writel(0, dsi->regs + DSI_START);
+		mtk_dsi_reset_engine(dsi);
+	}
 
 	/* 3. turn off panel or set to doze mode */
 	if (dsi->panel) {

@@ -4275,7 +4275,7 @@ static const struct kernel_param_ops x676c_stall_ops = {
 module_param_cb(x676c_first_stall, &x676c_stall_ops, NULL, 0400);
 
 static bool x676c_sample_stall(struct mtk_drm_crtc *mtk_crtc,
-			       struct x676c_stall *sample)
+			       struct x676c_stall *sample, bool stopping)
 {
 	struct drm_crtc *crtc = &mtk_crtc->base;
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
@@ -4289,8 +4289,9 @@ static bool x676c_sample_stall(struct mtk_drm_crtc *mtk_crtc,
 	u32 status;
 
 	if (!mtk_crtc->enabled || !priv->power_state || !crtc->state ||
-	    !crtc->state->active || mtk_dsi_lk_esd_hold() ||
-	    to_mtk_crtc_state(crtc->state)->prop_val[CRTC_PROP_DOZE_ACTIVE] ||
+	    mtk_dsi_lk_esd_hold() ||
+	    (!stopping && !crtc->state->active) ||
+	    (!stopping && to_mtk_crtc_state(crtc->state)->prop_val[CRTC_PROP_DOZE_ACTIVE]) ||
 	    IS_ERR_OR_NULL(loop) || !loop->cl || IS_ERR_OR_NULL(mm) ||
 	    IS_ERR_OR_NULL(out) || IS_ERR_OR_NULL(rdma) ||
 	    IS_ERR_OR_NULL(out->regs) || IS_ERR_OR_NULL(rdma->regs) ||
@@ -4315,7 +4316,8 @@ static bool x676c_sample_stall(struct mtk_drm_crtc *mtk_crtc,
 			  "trigger=%llu stamp=%08x cg=%08x valid=%08x/%08x "
 			  "ready=%08x/%08x greq=%08x/%08x sodi=%08x emi=%08x "
 			  "rdma_in=%u/%u rdma_out=%u/%u dsi_start=%08x "
-			  "intsta=%08x fsm=%08x lccon=%08x",
+			  "intsta=%08x fsm=%08x lccon=%08x rdma_en=%08x "
+			  "fifo=%08x stopping=%u",
 			  sample->trigger, sample->stamp, readl(mm + 0x100),
 			  readl(mm + 0xe9c), readl(mm + 0xea0),
 			  readl(mm + 0xea8), readl(mm + 0xeac),
@@ -4324,43 +4326,120 @@ static bool x676c_sample_stall(struct mtk_drm_crtc *mtk_crtc,
 			  readl(rdma->regs + 0x120), readl(rdma->regs + 0x124),
 			  readl(rdma->regs + 0x128), readl(rdma->regs + 0x12c),
 			  readl(out->regs), status, readl(out->regs + 0x160),
-			  readl(out->regs + 0x104));
+			  readl(out->regs + 0x104), readl(rdma->regs + 0x10),
+			  readl(rdma->regs + 0x44), stopping);
 		smp_store_release(&x676c_stall_ready, true);
 		DDPPR_ERR("X676C first frame stall %s\n", x676c_first_stall);
 	}
-	return status & BIT(31); /* DSI_BUSY */
+	/* A lost EOF can strand GCE even after DSI_BUSY deasserts. */
+	return true;
 }
 
-static void x676c_recover_stall(struct drm_crtc *crtc)
+static bool x676c_trylock(struct mtk_drm_private *priv,
+			  struct mtk_drm_crtc *mtk_crtc)
 {
-	static DEFINE_RATELIMIT_STATE(recovery_limit, 30 * HZ, 1);
+	if (!mutex_trylock(&priv->commit.lock))
+		return false;
+	if (mutex_trylock(&mtk_crtc->lock))
+		return true;
+	mutex_unlock(&priv->commit.lock);
+	return false;
+}
+
+/* Return the delay before rechecking, or zero to wait for the next fault. */
+static unsigned int x676c_recover_stall(struct drm_crtc *crtc)
+{
+	static DEFINE_RATELIMIT_STATE(recovery_limit, 5 * HZ, 1);
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	struct x676c_stall first, second;
-	bool busy;
+	unsigned int retry = 0;
+	bool waiting;
 
-	/* Same lock order as panel recovery. Never delay an OFF commit. */
-	mutex_lock(&priv->commit.lock);
-	mutex_lock(&mtk_crtc->lock);
-	busy = x676c_sample_stall(mtk_crtc, &first);
+	if (!x676c_trylock(priv, mtk_crtc))
+		return 100;
+	waiting = x676c_sample_stall(mtk_crtc, &first, false);
 	mutex_unlock(&mtk_crtc->lock);
 	mutex_unlock(&priv->commit.lock);
-	if (!busy)
-		return;
+	if (!waiting)
+		return 0;
 
-	/* Allow three 60 Hz periods for progress after the CMDQ timeout. */
 	msleep(50);
-	mutex_lock(&priv->commit.lock);
-	mutex_lock(&mtk_crtc->lock);
-	if (x676c_sample_stall(mtk_crtc, &second) &&
-	    x676c_same_frame(&first, &second) && __ratelimit(&recovery_limit)) {
-		DDPPR_ERR("X676C stalled DSI frame, restarting display path\n");
-		mtk_drm_esd_recover(crtc);
+	if (!x676c_trylock(priv, mtk_crtc))
+		return 100;
+	if (x676c_sample_stall(mtk_crtc, &second, false) &&
+	    x676c_same_frame(&first, &second)) {
+		/* A stalled loop may have no more CFG packets to time out. */
+		retry = 1000;
+		if (__ratelimit(&recovery_limit)) {
+			DDPPR_ERR("X676C stalled DSI frame, restarting display path\n");
+			mtk_drm_esd_recover(crtc);
+		}
 	}
 	mutex_unlock(&mtk_crtc->lock);
 	mutex_unlock(&priv->commit.lock);
+	return retry;
+}
+
+static void x676c_barrier_done(struct cmdq_cb_data data)
+{
+	complete(data.data);
 }
 #endif
+
+/*
+ * The modeset owner already serializes the live path. Its new atomic state
+ * can be inactive/dozing while the old hardware is still scanning out.
+ * Don't wait for the recovery worker to acquire the locks we hold.
+ */
+int mtk_crtc_flush_before_stop(struct mtk_drm_crtc *mtk_crtc, struct cmdq_pkt *pkt)
+{
+#ifndef DRM_CMDQ_DISABLE
+	DECLARE_COMPLETION_ONSTACK(done);
+	struct x676c_stall first, second;
+	struct cmdq_client *cfg = mtk_crtc->gce_obj.client[CLIENT_CFG];
+	struct cmdq_client *dsi = mtk_crtc->gce_obj.client[CLIENT_DSI_CFG];
+	int ret, checks;
+
+	if (!drm_crtc_index(&mtk_crtc->base) &&
+	    of_machine_is_compatible("infinix,x676c") &&
+	    mtk_crtc_is_frame_trigger_mode(&mtk_crtc->base)) {
+		ret = cmdq_pkt_flush_async(pkt, x676c_barrier_done, &done);
+		if (ret < 0)
+			return ret;
+
+		/* Leave other failure modes to CMDQ's normal timeout handling. */
+		for (checks = 0; checks < 4; checks++) {
+			if (wait_for_completion_timeout(&done, msecs_to_jiffies(250)))
+				break;
+			if (!x676c_sample_stall(mtk_crtc, &first, true))
+				continue;
+			if (wait_for_completion_timeout(&done, msecs_to_jiffies(50)))
+				break;
+			if (!x676c_sample_stall(mtk_crtc, &second, true) ||
+			    !x676c_same_frame(&first, &second))
+				continue;
+
+			/* Stop only the queues ahead of teardown. The caller
+			 * stops the trigger loop and resets the link itself.
+			 */
+			DDPPR_ERR("X676C stalled DSI frame during stop, cancelling barriers\n");
+			if (cfg)
+				cmdq_mbox_stop(cfg);
+			if (dsi)
+				cmdq_mbox_stop(dsi);
+			/* The mailbox can still own the current timeout task.
+			 * Join its completion before freeing pkt or done.
+			 */
+			cmdq_pkt_wait_complete(pkt);
+			return -ETIMEDOUT;
+		}
+		return cmdq_pkt_wait_complete(pkt);
+	}
+#endif
+	cmdq_pkt_flush(pkt);
+	return 0;
+}
 
 static int _mtk_crtc_cmdq_retrig(void *data)
 {
@@ -4380,10 +4459,16 @@ static int _mtk_crtc_cmdq_retrig(void *data)
 			continue;
 #ifndef DRM_CMDQ_DISABLE
 		/* A synthetic STREAM_EOF cannot release the trigger loop. */
-		if (of_machine_is_compatible("infinix,x676c"))
-			x676c_recover_stall(crtc);
-		else
+		if (of_machine_is_compatible("infinix,x676c")) {
+			unsigned int delay = x676c_recover_stall(crtc);
+
+			if (delay) {
+				msleep(delay);
+				atomic_set(&mtk_crtc->cmdq_trig, 1);
+			}
+		} else {
 			mtk_crtc_clear_wait_event(crtc);
+		}
 #endif
 	}
 
@@ -4408,6 +4493,24 @@ static void mtk_crtc_cmdq_timeout_cb(struct cmdq_cb_data data)
 
 	DDPPR_ERR("%s cmdq timeout, crtc id:%d\n", __func__,
 		drm_crtc_index(crtc));
+#ifndef DRM_CMDQ_DISABLE
+	/* A timeout may overlap cancellation by the modeset owner. Do not
+	 * walk a disappearing trigger packet or touch unpowered registers.
+	 */
+	if (of_machine_is_compatible("infinix,x676c") && !drm_crtc_index(crtc)) {
+		struct mtk_drm_private *priv = crtc->dev->dev_private;
+
+		DDPPR_ERR("X676C timeout err=%d commit_locked=%d crtc_locked=%d enabled=%d power=%d\n",
+			  data.err, mutex_is_locked(&priv->commit.lock),
+			  mutex_is_locked(&mtk_crtc->lock), READ_ONCE(mtk_crtc->enabled),
+			  READ_ONCE(priv->power_state));
+		if (data.err == -ETIMEDOUT && !IS_ERR_OR_NULL(mtk_crtc->trig_cmdq_task)) {
+			atomic_set(&mtk_crtc->cmdq_trig, 1);
+			wake_up_interruptible(&mtk_crtc->trigger_cmdq);
+		}
+		return;
+	}
+#endif
 	mtk_drm_crtc_analysis(crtc);
 	mtk_drm_crtc_dump(crtc);
 
@@ -4422,13 +4525,7 @@ static void mtk_crtc_cmdq_timeout_cb(struct cmdq_cb_data data)
 
 		DDPMSG("------ Dump trigger loop ------\n");
 	}
-	if (!of_machine_is_compatible("infinix,x676c")) {
-		atomic_set(&mtk_crtc->cmdq_trig, 1);
-	} else if (data.err == -ETIMEDOUT && !drm_crtc_index(crtc) &&
-		   !IS_ERR_OR_NULL(mtk_crtc->trig_cmdq_task)) {
-		atomic_set(&mtk_crtc->cmdq_trig, 1);
-		wake_up_interruptible(&mtk_crtc->trigger_cmdq);
-	}
+	atomic_set(&mtk_crtc->cmdq_trig, 1);
 #endif
 
 	/* CMDQ driver would not trigger aee when timeout. */

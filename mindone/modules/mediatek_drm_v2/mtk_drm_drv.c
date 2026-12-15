@@ -713,7 +713,7 @@ static void mtk_atomic_force_doze_switch(struct drm_device *dev,
 		else
 			cmdq_pkt_wait_no_clear(handle,
 				mtk_crtc->gce_obj.event[EVENT_CMD_EOF]);
-		cmdq_pkt_flush(handle);
+		mtk_crtc_flush_before_stop(mtk_crtc, handle);
 		cmdq_pkt_destroy(handle);
 
 #ifndef DRM_CMDQ_DISABLE
