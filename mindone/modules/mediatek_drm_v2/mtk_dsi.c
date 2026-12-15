@@ -3831,7 +3831,8 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 
 	if (dsi->panel) {
 		DDP_PROFILE("[PROFILE] %s panel init start\n", __func__);
-		if (((!dsi->doze_enabled && !dsi->pending_switch) || force_lcm_update)
+		if ((((!dsi->doze_enabled && !dsi->pending_switch) ||
+		      !dsi->panel->prepared) || force_lcm_update)
 			&& mindone_drm_panel_prepare(dsi->panel)) {
 			DDPPR_ERR("failed to prepare the panel\n");
 			return;
@@ -4045,7 +4046,8 @@ static void mtk_output_dsi_disable(struct mtk_dsi *dsi, struct cmdq_pkt *cmdq_ha
 			cmdq_pkt_destroy(cmdq_handle);
 		}
 	} else {
-		if (need_wait == true)
+		if (need_wait == true && mtk_crtc->enabled &&
+		    mtk_crtc->trig_loop_cmdq_handle)
 			mtk_dsi_wait_cmd_frame_done(dsi, force_lcm_update);
 	}
 

@@ -679,6 +679,7 @@ static void mtk_atomic_force_doze_switch(struct drm_device *dev,
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	struct mtk_panel_funcs *panel_funcs;
 	struct cmdq_pkt *handle;
+	bool crtc_en = mtk_crtc->enabled;
 #ifndef DRM_CMDQ_DISABLE
 	struct cmdq_client *client = mtk_crtc->gce_obj.client[CLIENT_CFG];
 #endif
@@ -698,8 +699,11 @@ static void mtk_atomic_force_doze_switch(struct drm_device *dev,
 	funcs = encoder->helper_private;
 
 	panel_funcs = mtk_drm_get_lcm_ext_funcs(crtc);
-	mtk_drm_idlemgr_kick(__func__, crtc, false);
-	if (panel_funcs && panel_funcs->doze_get_mode_flags) {
+	if (crtc_en)
+		mtk_drm_idlemgr_kick(__func__, crtc, false);
+	else
+		mtk_drm_top_clk_prepare_enable(dev);
+	if (crtc_en && panel_funcs && panel_funcs->doze_get_mode_flags) {
 		/* blocking flush before stop trigger loop */
 		mtk_crtc_pkt_create(&handle, &mtk_crtc->base,
 			mtk_crtc->gce_obj.client[CLIENT_CFG]);
@@ -736,8 +740,11 @@ static void mtk_atomic_force_doze_switch(struct drm_device *dev,
 	 * the encorder should be enabled for register controlling
 	 * purpose.
 	 */
-	if (!funcs)
+	if (!funcs) {
+		if (!crtc_en)
+			mtk_drm_top_clk_disable_unprepare(dev);
 		return;
+	}
 	if (funcs->enable)
 		funcs->enable(encoder);
 	else if (funcs->commit)
@@ -756,7 +763,7 @@ static void mtk_atomic_force_doze_switch(struct drm_device *dev,
 			funcs->dpms(encoder, DRM_MODE_DPMS_OFF);
 	}
 
-	if (panel_funcs && panel_funcs->doze_get_mode_flags) {
+	if (crtc_en && panel_funcs && panel_funcs->doze_get_mode_flags) {
 		if (mtk_crtc_is_frame_trigger_mode(crtc)) {
 			mtk_disp_mutex_disable(mtk_crtc->mutex[0]);
 			mtk_disp_mutex_src_set(mtk_crtc, true);
@@ -777,6 +784,8 @@ static void mtk_atomic_force_doze_switch(struct drm_device *dev,
 
 		mtk_crtc_hw_block_ready(crtc);
 	}
+	if (!crtc_en)
+		mtk_drm_top_clk_disable_unprepare(dev);
 }
 
 static void mtk_atomic_doze_update_dsi_state(struct drm_device *dev,
