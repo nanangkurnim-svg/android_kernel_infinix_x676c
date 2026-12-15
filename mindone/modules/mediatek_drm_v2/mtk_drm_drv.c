@@ -4121,7 +4121,66 @@ int mtk_drm_wait_repaint_ioctl(struct drm_device *dev, void *data,
 	return 0;
 }
 /*---------------- function for repaint end ------------------*/
-static void mtk_drm_get_top_clk(struct mtk_drm_private *priv)
+/* MT6789 can lose MMSYS gate state while CCF still has a user. */
+static void x676c_sync_top_clks(struct mtk_drm_private *priv)
+{
+	void __iomem *mm = priv->config_regs;
+	u32 cg0, cg1, after0, after1;
+
+	if (priv->data->mmsys_id != MMSYS_MT6789 ||
+	    !of_machine_is_compatible("infinix,x676c"))
+		return;
+
+	/* Only clear gated top clocks via the write-one-to-clear aliases. */
+	cg0 = readl(mm + 0x100) & (BIT(0) | BIT(1)); /* MUTEX0, APB_BUS */
+	cg1 = readl(mm + 0x1a0) & BIT(10); /* DISP_26M */
+	if (!cg0 && !cg1)
+		return;
+
+	if (cg1)
+		writel(cg1, mm + 0x1a8);
+	if (cg0)
+		writel(cg0, mm + 0x108);
+
+	after0 = readl(mm + 0x100);
+	after1 = readl(mm + 0x1a0);
+	pr_warn_ratelimited("X676C MMSYS top clock resync masks=%08x/%08x readback=%08x/%08x\n",
+			    cg0, cg1, after0, after1);
+}
+
+static int mtk_drm_enable_top_clks(struct mtk_drm_private *priv)
+{
+	int ret, i;
+
+	ret = pm_runtime_resume_and_get(priv->mmsys_dev);
+	if (ret)
+		return ret;
+	if (priv->side_mmsys_dev) {
+		ret = pm_runtime_resume_and_get(priv->side_mmsys_dev);
+		if (ret)
+			goto put_main;
+	}
+	for (i = 0; i < priv->top_clk_num; i++) {
+		ret = clk_prepare_enable(priv->top_clk[i]);
+		if (ret)
+			goto disable_clks;
+	}
+
+	/* Check while PM and CCF references protect MMIO, before IRQ users. */
+	x676c_sync_top_clks(priv);
+	return 0;
+
+disable_clks:
+	while (i > 0)
+		clk_disable_unprepare(priv->top_clk[--i]);
+	if (priv->side_mmsys_dev)
+		pm_runtime_put_sync(priv->side_mmsys_dev);
+put_main:
+	pm_runtime_put_sync(priv->mmsys_dev);
+	return ret;
+}
+
+static int mtk_drm_get_top_clk(struct mtk_drm_private *priv)
 {
 	struct device *dev = priv->mmsys_dev;
 	struct device_node *node = dev->of_node;
@@ -4136,39 +4195,32 @@ static void mtk_drm_get_top_clk(struct mtk_drm_private *priv)
 		priv->power_state = true;
 	}
 
-	if (of_property_read_u32(node, "clock-num", &priv->top_clk_num)) {
-		priv->top_clk_num = -1;
+	if (of_property_read_u32(node, "clock-num", &priv->top_clk_num) ||
+	    !priv->top_clk_num) {
+		priv->top_clk_num = 0;
 		priv->top_clk = NULL;
-		return;
+		return 0;
 	}
 
 	priv->top_clk = devm_kmalloc_array(dev, priv->top_clk_num,
 					   sizeof(*priv->top_clk), GFP_KERNEL);
 
-	pm_runtime_get_sync(dev);
-	if (priv->side_mmsys_dev)
-		pm_runtime_get_sync(priv->side_mmsys_dev);
+	if (!priv->top_clk)
+		return -ENOMEM;
+
 	for (i = 0; i < priv->top_clk_num; i++) {
 		clk = of_clk_get(node, i);
-
 		if (IS_ERR(clk)) {
-			DDPPR_ERR("%s get %d clk failed\n", __func__, i);
-			priv->top_clk_num = -1;
-			return;
+			ret = PTR_ERR(clk);
+			goto put_clks;
 		}
-
 		priv->top_clk[i] = clk;
-		/* TODO: check display enable from lk */
-		/* Because of align lk hw power status,
-		 * we power on mtcmos at the beginning of
-		 * the display initialization.
-		 * We will power off mtcmos at the end of
-		 * the display initialization.
-		 */
-		ret = clk_prepare_enable(priv->top_clk[i]);
-		if (ret)
-			DDPPR_ERR("top clk prepare enable failed:%d\n", i);
 	}
+
+	/* Keep the display powered through the LK handoff decision. */
+	ret = mtk_drm_enable_top_clks(priv);
+	if (ret)
+		goto put_clks;
 
 	if (disp_helper_get_stage() == DISP_HELPER_STAGE_NORMAL) {
 		spin_lock_init(&top_clk_lock);
@@ -4177,12 +4229,17 @@ static void mtk_drm_get_top_clk(struct mtk_drm_private *priv)
 		atomic_set(&top_clk_ref, 1);
 		priv->power_state = true;
 	}
+	return 0;
+
+put_clks:
+	while (i > 0)
+		clk_put(priv->top_clk[--i]);
+	return ret;
 }
 
 void mtk_drm_top_clk_prepare_enable(struct drm_device *drm)
 {
 	struct mtk_drm_private *priv = drm->dev_private;
-	int i;
 	bool en = 1;
 	int ret;
 	unsigned long flags = 0;
@@ -4190,18 +4247,10 @@ void mtk_drm_top_clk_prepare_enable(struct drm_device *drm)
 	if (priv->top_clk_num <= 0)
 		return;
 
-	//set_swpm_disp_active(true);
-	pm_runtime_get_sync(priv->mmsys_dev);
-	if (priv->side_mmsys_dev)
-		pm_runtime_get_sync(priv->side_mmsys_dev);
-	for (i = 0; i < priv->top_clk_num; i++) {
-		if (IS_ERR(priv->top_clk[i])) {
-			DDPPR_ERR("%s invalid %d clk\n", __func__, i);
-			return;
-		}
-		ret = clk_prepare_enable(priv->top_clk[i]);
-		if (ret)
-			DDPPR_ERR("top clk prepare enable failed:%d\n", i);
+	ret = mtk_drm_enable_top_clks(priv);
+	if (ret) {
+		DDPPR_ERR("top clk prepare enable failed: %d\n", ret);
+		return;
 	}
 
 	spin_lock_irqsave(&top_clk_lock, flags);
@@ -4228,6 +4277,10 @@ void mtk_drm_top_clk_disable_unprepare(struct drm_device *drm)
 
 	//set_swpm_disp_active(false);
 	spin_lock_irqsave(&top_clk_lock, flags);
+	if (WARN_ON_ONCE(atomic_read(&top_clk_ref) <= 0)) {
+		spin_unlock_irqrestore(&top_clk_lock, flags);
+		return;
+	}
 	atomic_dec(&top_clk_ref);
 	if (atomic_read(&top_clk_ref) == 0) {
 		while (atomic_read(&top_isr_ref) > 0) {
@@ -4236,7 +4289,9 @@ void mtk_drm_top_clk_disable_unprepare(struct drm_device *drm)
 			usleep_range(20, 40);
 			spin_lock_irqsave(&top_clk_lock, flags);
 		}
-		priv->power_state = false;
+		/* A new user may have acquired clocks while we waited. */
+		if (!atomic_read(&top_clk_ref))
+			priv->power_state = false;
 	}
 	spin_unlock_irqrestore(&top_clk_lock, flags);
 
@@ -4295,14 +4350,26 @@ void mtk_drm_top_clk_isr_put(char *master)
 static void mtk_drm_first_enable(struct drm_device *drm)
 {
 	struct drm_crtc *crtc;
+	bool lk_takeover = false;
 
 	drm_for_each_crtc(crtc, drm) {
-		if (mtk_drm_is_enable_from_lk(crtc))
+		if (mtk_drm_is_enable_from_lk(crtc)) {
+			lk_takeover = true;
 			mtk_drm_crtc_first_enable(crtc);
-		else
+		} else {
 			mtk_drm_crtc_init_para(crtc);
+		}
 		lcm_fps_ctx_init(crtc);
 	}
+
+	/*
+	 * LK takeover drops the probe reference in mtk_drm_crtc_first_enable().
+	 * Cold init skips that path. Release it once here so the first real
+	 * modeset owns just its own clocks and the last disable reaches zero.
+	 */
+	if (!lk_takeover && disp_helper_get_stage() == DISP_HELPER_STAGE_NORMAL &&
+	    of_machine_is_compatible("infinix,x676c"))
+		mtk_drm_top_clk_disable_unprepare(drm);
 }
 
 bool mtk_drm_session_mode_is_decouple_mode(struct drm_device *dev)
@@ -7023,7 +7090,9 @@ SKIP_SIDE_DISP:
 		pm_runtime_enable(side_dev);
 
 	/* Get and enable top clk align to HW */
-	mtk_drm_get_top_clk(private);
+	ret = mtk_drm_get_top_clk(private);
+	if (ret)
+		goto err_pm;
 
 	/* Get AOD-SCP config */
 	aod_scp_node = of_find_node_by_name(NULL, "AOD_SCP_ON");

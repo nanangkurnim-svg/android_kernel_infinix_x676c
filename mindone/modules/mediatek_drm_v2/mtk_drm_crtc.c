@@ -4313,12 +4313,13 @@ static bool x676c_sample_stall(struct mtk_drm_crtc *mtk_crtc,
 	if (!x676c_stall_ready) {
 		/* MT6789 offsets from the MMSYS, RDMA and DSI analysis paths. */
 		scnprintf(x676c_first_stall, sizeof(x676c_first_stall),
-			  "trigger=%llu stamp=%08x cg=%08x valid=%08x/%08x "
+			  "trigger=%llu stamp=%08x cg=%08x cg1=%08x valid=%08x/%08x "
 			  "ready=%08x/%08x greq=%08x/%08x sodi=%08x emi=%08x "
 			  "rdma_in=%u/%u rdma_out=%u/%u dsi_start=%08x "
 			  "intsta=%08x fsm=%08x lccon=%08x rdma_en=%08x "
 			  "fifo=%08x stopping=%u",
 			  sample->trigger, sample->stamp, readl(mm + 0x100),
+			  readl(mm + 0x1a0),
 			  readl(mm + 0xe9c), readl(mm + 0xea0),
 			  readl(mm + 0xea8), readl(mm + 0xeac),
 			  readl(mm + 0x8dc), readl(mm + 0x8e0),
