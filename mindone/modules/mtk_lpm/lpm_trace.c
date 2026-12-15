@@ -3,6 +3,7 @@
  * Copyright (c) 2019 MediaTek Inc.
  */
 
+#include <linux/io.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/of_irq.h>
@@ -12,16 +13,6 @@
 #include <lpm_module.h>
 #include <lpm_internal.h>
 #include <lpm_trace.h>
-
-
-#define LPM_TRACE_SYSRAM_MEMCPY_DEST(_offset, _buf, _sz) ({\
-	memcpy(buf, (void *)(lpm_trace_ins.mmu + _offset),\
-		_sz); })
-
-#define LPM_TRACE_SYSRAM_MEMCPY_SRC(_offset, _buf, _sz) ({\
-	memcpy((void *)(lpm_trace_ins.mmu + _offset), buf,\
-		_sz); })
-
 
 struct LPM_TRACE_INS {
 	void __iomem *mmu;
@@ -52,35 +43,24 @@ int __init lpm_trace_parsing(struct device_node *parent)
 	return 0;
 }
 
-size_t lpm_trace_sysram_read(unsigned long offset,
-					 void *buf, size_t sz)
+size_t lpm_trace_sysram_read(unsigned long offset, void *buf, size_t sz)
 {
-	size_t rSz = 0;
+	if (!lpm_trace_ins.mmu || offset >= lpm_trace_ins.size)
+		return 0;
 
-	if ((offset >= lpm_trace_ins.size)
-	    || !lpm_trace_ins.mmu)
-		return -EINVAL;
-
-	rSz = ((offset + sz) < lpm_trace_ins.size) ?
-		sz : (lpm_trace_ins.size - offset);
-
-	LPM_TRACE_SYSRAM_MEMCPY_DEST(offset, buf, rSz);
-	return rSz;
+	/* SYSRAM is Device memory. A normal memcpy can issue unaligned loads. */
+	sz = min(sz, lpm_trace_ins.size - offset);
+	memcpy_fromio(buf, lpm_trace_ins.mmu + offset, sz);
+	return sz;
 }
 
-size_t lpm_trace_sysram_wrtie(unsigned long offset,
-					 const void *buf, size_t sz)
+size_t lpm_trace_sysram_wrtie(unsigned long offset, const void *buf, size_t sz)
 {
-	size_t rSz = 0;
-
-	if ((offset >= lpm_trace_ins.size)
-	    || !lpm_trace_ins.mmu)
+	if (!lpm_trace_ins.mmu || offset >= lpm_trace_ins.size)
 		return -EINVAL;
 
-	rSz = ((offset + sz) < lpm_trace_ins.size) ?
-		sz : (lpm_trace_ins.size - offset);
-
-	LPM_TRACE_SYSRAM_MEMCPY_SRC(offset, buf, rSz);
+	sz = min(sz, lpm_trace_ins.size - offset);
+	memcpy_toio(lpm_trace_ins.mmu + offset, buf, sz);
 	return 0;
 }
 
