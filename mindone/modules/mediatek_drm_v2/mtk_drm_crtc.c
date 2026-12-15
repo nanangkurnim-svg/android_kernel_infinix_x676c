@@ -4396,46 +4396,69 @@ int mtk_crtc_flush_before_stop(struct mtk_drm_crtc *mtk_crtc, struct cmdq_pkt *p
 {
 #ifndef DRM_CMDQ_DISABLE
 	DECLARE_COMPLETION_ONSTACK(done);
+	struct drm_crtc *crtc = &mtk_crtc->base;
+	struct mtk_drm_private *priv = crtc->dev->dev_private;
 	struct x676c_stall first, second;
 	struct cmdq_client *cfg = mtk_crtc->gce_obj.client[CLIENT_CFG];
 	struct cmdq_client *dsi = mtk_crtc->gce_obj.client[CLIENT_DSI_CFG];
-	int ret, checks;
+	dma_addr_t pc = 0, prev = 0;
+	int ret, checks, stuck = 0;
 
-	if (!drm_crtc_index(&mtk_crtc->base) &&
-	    of_machine_is_compatible("infinix,x676c") &&
-	    mtk_crtc_is_frame_trigger_mode(&mtk_crtc->base)) {
-		ret = cmdq_pkt_flush_async(pkt, x676c_barrier_done, &done);
-		if (ret < 0)
-			return ret;
+	if (drm_crtc_index(crtc) || !of_machine_is_compatible("infinix,x676c") ||
+	    !mtk_crtc_is_frame_trigger_mode(crtc))
+		goto normal;
 
-		/* Leave other failure modes to CMDQ's normal timeout handling. */
-		for (checks = 0; checks < 4; checks++) {
-			if (wait_for_completion_timeout(&done, msecs_to_jiffies(250)))
-				break;
-			if (!x676c_sample_stall(mtk_crtc, &first, true))
-				continue;
-			if (wait_for_completion_timeout(&done, msecs_to_jiffies(50)))
-				break;
-			if (!x676c_sample_stall(mtk_crtc, &second, true) ||
-			    !x676c_same_frame(&first, &second))
-				continue;
+	ret = cmdq_pkt_flush_async(pkt, x676c_barrier_done, &done);
+	if (ret < 0)
+		return ret;
 
-			/* Stop only the queues ahead of teardown. The caller
-			 * stops the trigger loop and resets the link itself.
-			 */
-			DDPPR_ERR("X676C stalled DSI frame during stop, cancelling barriers\n");
-			if (cfg)
-				cmdq_mbox_stop(cfg);
-			if (dsi)
-				cmdq_mbox_stop(dsi);
-			/* The mailbox can still own the current timeout task.
-			 * Join its completion before freeing pkt or done.
-			 */
-			cmdq_pkt_wait_complete(pkt);
-			return -ETIMEDOUT;
+	for (checks = 0; checks < 4; checks++) {
+		if (wait_for_completion_timeout(&done, msecs_to_jiffies(250)))
+			return cmdq_pkt_wait_complete(pkt);
+
+		/*
+		 * On full shutdown there may be no live trigger to sample.
+		 * Require four consecutive identical nonzero CFG PCs. Never
+		 * use this fallback for active scanout or a doze transition.
+		 */
+		if (pkt->cl == cfg && cfg && crtc->state && !crtc->state->active &&
+		    !to_mtk_crtc_state(crtc->state)->prop_val[CRTC_PROP_DOZE_ACTIVE] &&
+		    mtk_crtc->enabled && priv->power_state && !mtk_drm_is_idle(crtc) &&
+		    !mtk_dsi_lk_esd_hold() && !cmdq_task_get_thread_pc(cfg->chan, &pc) && pc) {
+			stuck = pc == prev ? stuck + 1 : 1;
+			prev = pc;
+		} else {
+			stuck = 0;
 		}
-		return cmdq_pkt_wait_complete(pkt);
+		if (stuck == 4) {
+			DDPPR_ERR("X676C CFG stalled during power off\n");
+			goto cancel;
+		}
+		if (!x676c_sample_stall(mtk_crtc, &first, true))
+			continue;
+		if (wait_for_completion_timeout(&done, msecs_to_jiffies(50)))
+			return cmdq_pkt_wait_complete(pkt);
+		if (x676c_sample_stall(mtk_crtc, &second, true) &&
+		    x676c_same_frame(&first, &second)) {
+			DDPPR_ERR("X676C stalled DSI frame during stop, cancelling barriers\n");
+			goto cancel;
+		}
 	}
+	return cmdq_pkt_wait_complete(pkt);
+
+cancel:
+	/* The caller stops the trigger loop and resets the link itself. */
+	if (cfg)
+		cmdq_mbox_stop(cfg);
+	if (dsi)
+		cmdq_mbox_stop(dsi);
+	/*
+	 * The mailbox can still own the current timeout task. Join its
+	 * completion before freeing pkt or the stack-based completion.
+	 */
+	cmdq_pkt_wait_complete(pkt);
+	return -ETIMEDOUT;
+normal:
 #endif
 	cmdq_pkt_flush(pkt);
 	return 0;
