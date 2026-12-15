@@ -4236,6 +4236,132 @@ void mtk_crtc_wait_frame_done(struct mtk_drm_crtc *mtk_crtc,
 		DDPPR_ERR("The output component has not frame done event\n");
 }
 
+#ifndef DRM_CMDQ_DISABLE
+struct x676c_stall {
+	u64 trigger;
+	dma_addr_t pc;
+	u32 stamp;
+};
+
+static bool x676c_waiting_eof(u64 inst, int event)
+{
+	/* Match the wait-and-clear emitted by cmdq_pkt_wfe(). */
+	return event >= 0 && inst == (((u64)CMDQ_CODE_WFE << 56) |
+		((u64)event << 32) | CMDQ_WFE_UPDATE | CMDQ_WFE_WAIT |
+		CMDQ_WFE_WAIT_VALUE);
+}
+
+static bool x676c_same_frame(const struct x676c_stall *a,
+			     const struct x676c_stall *b)
+{
+	/* PERFBEGIN is written by GCE on every pass, even at the same PC. */
+	return a->trigger && a->trigger == b->trigger && a->pc == b->pc &&
+		a->stamp && a->stamp != 0xdeaddead && a->stamp == b->stamp;
+}
+
+/* Keep the first failure across dmesg wraps. Reading never touches MMIO. */
+static char x676c_first_stall[512];
+static bool x676c_stall_ready;
+
+static int x676c_stall_get(char *buf, const struct kernel_param *kp)
+{
+	return sysfs_emit(buf, "%s\n", smp_load_acquire(&x676c_stall_ready) ?
+			  x676c_first_stall : "none");
+}
+
+static const struct kernel_param_ops x676c_stall_ops = {
+	.get = x676c_stall_get,
+};
+module_param_cb(x676c_first_stall, &x676c_stall_ops, NULL, 0400);
+
+static bool x676c_sample_stall(struct mtk_drm_crtc *mtk_crtc,
+			       struct x676c_stall *sample)
+{
+	struct drm_crtc *crtc = &mtk_crtc->base;
+	struct mtk_drm_private *priv = crtc->dev->dev_private;
+	struct cmdq_pkt *loop = mtk_crtc->trig_loop_cmdq_handle;
+	struct mtk_ddp_comp *out = priv->ddp_comp[DDP_COMPONENT_DSI0];
+	struct mtk_ddp_comp *rdma = priv->ddp_comp[DDP_COMPONENT_RDMA0];
+	void __iomem *mm = mtk_crtc->config_regs;
+	struct cmdq_client *cl;
+	u64 *inst = NULL;
+	u32 *perf;
+	u32 status;
+
+	if (!mtk_crtc->enabled || !priv->power_state || !crtc->state ||
+	    !crtc->state->active || mtk_dsi_lk_esd_hold() ||
+	    to_mtk_crtc_state(crtc->state)->prop_val[CRTC_PROP_DOZE_ACTIVE] ||
+	    IS_ERR_OR_NULL(loop) || !loop->cl || IS_ERR_OR_NULL(mm) ||
+	    IS_ERR_OR_NULL(out) || IS_ERR_OR_NULL(rdma) ||
+	    IS_ERR_OR_NULL(out->regs) || IS_ERR_OR_NULL(rdma->regs) ||
+	    mtk_ddp_comp_request_output(mtk_crtc) != out ||
+	    !mtk_crtc_is_frame_trigger_mode(crtc) || mtk_drm_is_idle(crtc))
+		return false;
+
+	cl = loop->cl;
+	cmdq_thread_dump(cl->chan, loop, &inst, &sample->pc);
+	if (!inst || !x676c_waiting_eof(READ_ONCE(*inst),
+					mtk_crtc->gce_obj.event[EVENT_CMD_EOF]))
+		return false;
+	perf = cmdq_pkt_get_perf_ret(loop);
+	if (!perf)
+		return false;
+	sample->trigger = loop->rec_trigger;
+	sample->stamp = READ_ONCE(*perf);
+	status = readl(out->regs + 0x0c); /* DSI_INTSTA */
+	if (!x676c_stall_ready) {
+		/* MT6789 offsets from the MMSYS, RDMA and DSI analysis paths. */
+		scnprintf(x676c_first_stall, sizeof(x676c_first_stall),
+			  "trigger=%llu stamp=%08x cg=%08x valid=%08x/%08x "
+			  "ready=%08x/%08x greq=%08x/%08x sodi=%08x emi=%08x "
+			  "rdma_in=%u/%u rdma_out=%u/%u dsi_start=%08x "
+			  "intsta=%08x fsm=%08x lccon=%08x",
+			  sample->trigger, sample->stamp, readl(mm + 0x100),
+			  readl(mm + 0xe9c), readl(mm + 0xea0),
+			  readl(mm + 0xea8), readl(mm + 0xeac),
+			  readl(mm + 0x8dc), readl(mm + 0x8e0),
+			  readl(mm + 0xf4), readl(mm + 0xf8),
+			  readl(rdma->regs + 0x120), readl(rdma->regs + 0x124),
+			  readl(rdma->regs + 0x128), readl(rdma->regs + 0x12c),
+			  readl(out->regs), status, readl(out->regs + 0x160),
+			  readl(out->regs + 0x104));
+		smp_store_release(&x676c_stall_ready, true);
+		DDPPR_ERR("X676C first frame stall %s\n", x676c_first_stall);
+	}
+	return status & BIT(31); /* DSI_BUSY */
+}
+
+static void x676c_recover_stall(struct drm_crtc *crtc)
+{
+	static DEFINE_RATELIMIT_STATE(recovery_limit, 30 * HZ, 1);
+	struct mtk_drm_private *priv = crtc->dev->dev_private;
+	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
+	struct x676c_stall first, second;
+	bool busy;
+
+	/* Same lock order as panel recovery. Never delay an OFF commit. */
+	mutex_lock(&priv->commit.lock);
+	mutex_lock(&mtk_crtc->lock);
+	busy = x676c_sample_stall(mtk_crtc, &first);
+	mutex_unlock(&mtk_crtc->lock);
+	mutex_unlock(&priv->commit.lock);
+	if (!busy)
+		return;
+
+	/* Allow three 60 Hz periods for progress after the CMDQ timeout. */
+	msleep(50);
+	mutex_lock(&priv->commit.lock);
+	mutex_lock(&mtk_crtc->lock);
+	if (x676c_sample_stall(mtk_crtc, &second) &&
+	    x676c_same_frame(&first, &second) && __ratelimit(&recovery_limit)) {
+		DDPPR_ERR("X676C stalled DSI frame, restarting display path\n");
+		mtk_drm_esd_recover(crtc);
+	}
+	mutex_unlock(&mtk_crtc->lock);
+	mutex_unlock(&priv->commit.lock);
+}
+#endif
+
 static int _mtk_crtc_cmdq_retrig(void *data)
 {
 	struct mtk_drm_crtc *mtk_crtc = (struct mtk_drm_crtc *) data;
@@ -4245,18 +4371,20 @@ static int _mtk_crtc_cmdq_retrig(void *data)
 
 	sched_setscheduler(current, SCHED_RR, &param);
 
-	atomic_set(&mtk_crtc->cmdq_trig, 0);
 	while (1) {
 		ret = wait_event_interruptible(mtk_crtc->trigger_cmdq,
-			atomic_read(&mtk_crtc->cmdq_trig));
-		if (ret < 0)
-			DDPPR_ERR("wait %s fail, ret=%d\n", __func__, ret);
-		atomic_set(&mtk_crtc->cmdq_trig, 0);
-
-		mtk_crtc_clear_wait_event(crtc);
-
+			atomic_xchg(&mtk_crtc->cmdq_trig, 0) || kthread_should_stop());
 		if (kthread_should_stop())
 			break;
+		if (ret < 0)
+			continue;
+#ifndef DRM_CMDQ_DISABLE
+		/* A synthetic STREAM_EOF cannot release the trigger loop. */
+		if (of_machine_is_compatible("infinix,x676c"))
+			x676c_recover_stall(crtc);
+		else
+			mtk_crtc_clear_wait_event(crtc);
+#endif
 	}
 
 	return 0;
@@ -4294,7 +4422,13 @@ static void mtk_crtc_cmdq_timeout_cb(struct cmdq_cb_data data)
 
 		DDPMSG("------ Dump trigger loop ------\n");
 	}
-	atomic_set(&mtk_crtc->cmdq_trig, 1);
+	if (!of_machine_is_compatible("infinix,x676c")) {
+		atomic_set(&mtk_crtc->cmdq_trig, 1);
+	} else if (data.err == -ETIMEDOUT && !drm_crtc_index(crtc) &&
+		   !IS_ERR_OR_NULL(mtk_crtc->trig_cmdq_task)) {
+		atomic_set(&mtk_crtc->cmdq_trig, 1);
+		wake_up_interruptible(&mtk_crtc->trigger_cmdq);
+	}
 #endif
 
 	/* CMDQ driver would not trigger aee when timeout. */
@@ -11619,6 +11753,7 @@ int mtk_drm_crtc_create(struct drm_device *drm_dev,
 		mutex_init(&mtk_crtc->blank_lock);
 		init_waitqueue_head(&mtk_crtc->state_wait_queue);
 
+		atomic_set(&mtk_crtc->cmdq_trig, 0);
 		init_waitqueue_head(&mtk_crtc->trigger_cmdq);
 		mtk_crtc->trig_cmdq_task =
 			kthread_run(_mtk_crtc_cmdq_retrig,
